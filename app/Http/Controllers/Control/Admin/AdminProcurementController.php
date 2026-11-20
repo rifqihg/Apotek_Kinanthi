@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Control\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Control\AuditTrail;
+use App\Models\Control\Category;
 use App\Models\Control\IncomingStock;
 use App\Models\Control\Medicine;
 use App\Models\Control\Setting;
@@ -12,6 +13,7 @@ use App\Models\Control\WarehouseInventory;
 use App\Services\IncomingStockService;
 use App\Services\SatuSehatKfaService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
@@ -64,6 +66,8 @@ class AdminProcurementController extends Controller
             $supplier->id
         );
 
+        Cache::forget('active_suppliers_list');
+
         return redirect()->back()->with('success', 'Supplier berhasil ditambahkan.');
     }
 
@@ -90,6 +94,8 @@ class AdminProcurementController extends Controller
             $validated
         );
 
+        Cache::forget('active_suppliers_list');
+
         return redirect()->back()->with('success', 'Supplier berhasil diperbarui.');
     }
 
@@ -103,6 +109,8 @@ class AdminProcurementController extends Controller
             'DELETE_SUPPLIER',
             "Menghapus supplier: {$name}"
         );
+
+        Cache::forget('active_suppliers_list');
 
         return redirect()->back()->with('success', 'Supplier berhasil dihapus.');
     }
@@ -132,12 +140,12 @@ class AdminProcurementController extends Controller
         $stocks = $query->latest()->paginate(15)->withQueryString();
 
         $settings = Setting::current();
-        $suppliers = Supplier::active()->select(['id', 'nama_pbf'])->orderBy('nama_pbf')->get();
 
         return Inertia::render('Control/Admin/IncomingStocks', [
             'stocks' => $stocks,
             'settings' => $settings,
-            'suppliers' => $suppliers,
+            'suppliers' => fn () => Cache::remember('active_suppliers_list', 86400, fn() => Supplier::active()->select(['id', 'nama_pbf'])->orderBy('nama_pbf')->get()),
+            'categories' => fn () => Cache::remember('categories_dropdown_list', 86400, fn() => Category::select(['id', 'name', 'type'])->orderBy('name')->get()),
             'medicines' => fn () => $this->getMedicinesCatalog(),
             'past_invoices' => fn () => $this->getPastInvoicesData(),
             'filters' => $request->only('search'),
@@ -146,7 +154,7 @@ class AdminProcurementController extends Controller
 
     protected function getMedicinesCatalog(?string $search = null)
     {
-        return Medicine::select(['id', 'nama_obat', 'satuan_stok', 'rasio_konversi', 'threshold_min', 'satuan_besar', 'satuan_menengah', 'kategori'])
+        return Medicine::select(['id', 'nama_obat', 'satuan_stok', 'rasio_konversi', 'threshold_min', 'satuan_besar', 'satuan_menengah', 'kategori', 'category_id', 'classification'])
             ->with(['latestIncomingStock' => function ($q) {
                 $q->select([
                     'incoming_stocks.id', 'incoming_stocks.medicine_id', 'incoming_stocks.satuan_input', 'incoming_stocks.mid_unit',
@@ -308,6 +316,11 @@ class AdminProcurementController extends Controller
             'items.*.medicine_id' => 'required_if:items.*.is_new_medicine,false,0|nullable|exists:medicines,id',
             'items.*.new_medicine_name' => 'required_if:items.*.is_new_medicine,true,1|nullable|string|max:255',
             'items.*.new_medicine_kategori' => 'nullable|string|max:255',
+            'items.*.category_id' => 'nullable|exists:categories,id',
+            'items.*.classification' => 'nullable|in:narkotika,psikotropika,prekursor,obat_keras,bebas_terbatas,bebas',
+            'items.*.barcode' => 'nullable|string|max:100',
+            'items.*.kfa_code' => 'nullable|string|max:100',
+            'items.*.nie' => 'nullable|string|max:100',
             'items.*.new_medicine_satuan_besar' => 'nullable|string|max:50',
             'items.*.new_medicine_satuan_kecil' => 'required_if:items.*.is_new_medicine,true,1|nullable|string|max:50',
             'items.*.new_medicine_rasio_konversi' => 'nullable|integer|min:1',

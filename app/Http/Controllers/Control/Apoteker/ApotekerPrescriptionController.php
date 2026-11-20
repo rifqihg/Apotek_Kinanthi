@@ -265,7 +265,8 @@ class ApotekerPrescriptionController extends Controller
             'prescriptionItems.medicine',
             'prescriptionItems.compoundedProduct',
             'prescriptionItems.compoundingSubmission',
-            'handler'
+            'handler',
+            'counseling.pharmacist:id,name'
         ])->findOrFail($id);
 
         return Inertia::render('Control/Apoteker/Prescriptions/Show', [

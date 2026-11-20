@@ -233,10 +233,10 @@ const getThresholdUnits = (item) => getFormattedUnits(item, item?.batas_aman);
         <!-- 4 KPI Metrics Grid -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <!-- Metric 1: Total SKU (Slate/Blue) -->
-            <Link :href="route('control.admin.medicines.faktur')" prefetch cache-for="1m" class="block focus:outline-none select-none">
+            <Link :href="route('control.admin.inventory.distribution')" prefetch cache-for="1m" class="block focus:outline-none select-none">
                 <Card class="bg-card border-border shadow-sm transition-all duration-150 hover:border-slate-400/60 dark:hover:border-slate-600/60 active:scale-[0.985] active:brightness-95 cursor-pointer h-full">
                     <CardHeader class="flex flex-row items-center justify-between pb-2 space-y-0">
-                        <CardTitle class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Katalog Inventaris</CardTitle>
+                        <CardTitle class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Katalog Produk</CardTitle>
                         <div class="w-8 h-8 rounded-md bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 flex items-center justify-center shrink-0">
                             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />

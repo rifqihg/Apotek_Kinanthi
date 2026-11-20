@@ -15,6 +15,7 @@ const props = defineProps({
     settings: Object,
     filters: Object,
     suppliers: Array,
+    categories: Array,
     medicines: Array,
     past_invoices: Array,
 });
@@ -457,6 +458,7 @@ onUnmounted(() => {
     <IncomingInvoiceModal 
         v-model="showInputModal"
         :suppliers="suppliers"
+        :categories="categories"
         :medicines="medicines"
         :default-ppn="settings?.default_ppn"
         :past-invoices="past_invoices"

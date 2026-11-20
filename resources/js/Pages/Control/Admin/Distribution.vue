@@ -391,7 +391,7 @@ const handlePhotoUpload = (e) => {
 </script>
 
 <template>
-    <Head title="Distribusi Stok (Cart)" />
+    <Head title="Katalog Produk" />
 
     <div class="space-y-3.5">
         <!-- ═══ BENTO HEADER COCKPIT (CLEAN ENTERPRISE DENSITY) ═══ -->

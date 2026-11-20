@@ -23,12 +23,21 @@ class IncomingStockService
 
             foreach ($data['items'] as $item) {
                 if (empty($item['medicine_id'])) {
+                    $categoryId = !empty($item['category_id']) ? (int) $item['category_id'] : null;
+                    $kategoriName = $item['new_medicine_kategori'] ?? null;
+                    if ($categoryId && empty($kategoriName)) {
+                        $cat = \App\Models\Control\Category::find($categoryId);
+                        if ($cat) $kategoriName = $cat->name;
+                    }
+
                     $medicine = Medicine::create([
                         'nama_obat' => $item['new_medicine_name'],
                         'barcode' => $item['barcode'] ?? null,
                         'kfa_code' => $item['kfa_code'] ?? null,
                         'nie' => $item['nie'] ?? null,
-                        'kategori' => $item['new_medicine_kategori'] ?? null,
+                        'category_id' => $categoryId,
+                        'kategori' => $kategoriName,
+                        'classification' => $item['classification'] ?? 'bebas',
                         'satuan_besar' => $item['satuan_input'] ?? $item['new_medicine_satuan_besar'] ?? null,
                         'satuan_menengah' => $item['mid_unit'] ?? null,
                         'satuan_stok' => $item['new_medicine_satuan_kecil'] ?: 'Tablet',
@@ -46,6 +55,12 @@ class IncomingStockService
                 } else {
                     $medicine = Medicine::findOrFail($item['medicine_id']);
                     $updates = [];
+                    if (!empty($item['category_id']) && empty($medicine->category_id)) {
+                        $updates['category_id'] = (int) $item['category_id'];
+                    }
+                    if (!empty($item['classification']) && ($medicine->classification === 'bebas' || empty($medicine->classification))) {
+                        $updates['classification'] = $item['classification'];
+                    }
                     if (isset($item['min_stock_threshold']) && $item['min_stock_threshold'] !== null && $item['min_stock_threshold'] !== '') {
                         $updates['threshold_min'] = (int) $item['min_stock_threshold'];
                     }

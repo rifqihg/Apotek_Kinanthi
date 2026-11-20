@@ -24,6 +24,10 @@ const props = defineProps({
         type: Array,
         default: () => [],
     },
+    categories: {
+        type: Array,
+        default: () => [],
+    },
     medicines: {
         type: Array,
         default: () => [],
@@ -61,6 +65,8 @@ const getEmptyItem = () => ({
     nie: '',
     is_new_medicine: false,
     new_medicine_name: '',
+    category_id: '',
+    classification: 'bebas',
     new_medicine_kategori: '',
     new_medicine_satuan_kecil: 'Tablet',
     new_medicine_rasio_konversi: 1,
@@ -202,6 +208,8 @@ const selectMedicine = (index, m) => {
     item.medicine_id = m.id;
     item.search_query = m.nama_obat;
     item.filter_text = '';
+    item.category_id = m.category_id || '';
+    item.classification = m.classification || 'bebas';
     item.new_medicine_kategori = m.kategori || '';
     activeDropdown.value = null;
 
@@ -770,19 +778,51 @@ function submit() {
                                 </div>
                             </div>
 
-                            <!-- BATCH, EXP DATE, & KATEGORI -->
+                            <!-- BATCH, EXP DATE, GOLONGAN, & KATEGORI -->
                             <div class="grid grid-cols-12 gap-3">
-                                <div class="col-span-12 sm:col-span-4">
+                                <div class="col-span-12 sm:col-span-6 lg:col-span-3">
                                     <label class="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Batch No <span class="text-destructive">*</span></label>
-                                    <input :id="'input-batch-' + index" v-model="item.batch_no" @keydown.enter.prevent="focusNextField('input-exp-' + index)" type="text" class="w-full h-9 bg-background border border-input rounded-md px-3 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors" required />
+                                    <input :id="'input-batch-' + index" v-model="item.batch_no" @keydown.enter.prevent="focusNextField('input-exp-' + index)" type="text" class="w-full h-9 bg-background border border-input rounded-md px-3 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors" placeholder="Nomor Batch" required />
                                 </div>
-                                <div class="col-span-12 sm:col-span-4">
+                                <div class="col-span-12 sm:col-span-6 lg:col-span-3">
                                     <label class="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Exp Date <span class="text-destructive">*</span></label>
-                                    <input :id="'input-exp-' + index" v-model="item.expired_date" @keydown.enter.prevent="focusNextField('input-kategori-' + index)" type="date" class="w-full h-9 bg-background border border-input rounded-md px-3 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors" required />
+                                    <input :id="'input-exp-' + index" v-model="item.expired_date" @keydown.enter.prevent="focusNextField('input-golongan-' + index)" type="date" class="w-full h-9 bg-background border border-input rounded-md px-3 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors cursor-pointer" required />
                                 </div>
-                                <div class="col-span-12 sm:col-span-4">
-                                    <label class="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Kategori Obat <span class="text-[10px] font-normal text-muted-foreground lowercase">(opsional)</span></label>
-                                    <input :id="'input-kategori-' + index" v-model="item.new_medicine_kategori" @keydown.enter.prevent="handleExpDateEnter(index)" type="text" class="w-full h-9 bg-background border border-input rounded-md px-3 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors" placeholder="Contoh: Bebas, Terbatas, Keras..." />
+                                <div class="col-span-12 sm:col-span-6 lg:col-span-3">
+                                    <label class="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Golongan <span class="text-destructive">*</span></label>
+                                    <select 
+                                        :id="'input-golongan-' + index" 
+                                        v-model="item.classification" 
+                                        @keydown.enter.prevent="focusNextField('input-kategori-' + index)"
+                                        class="w-full h-9 bg-background border border-input rounded-md px-2.5 py-1 text-xs font-semibold text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors cursor-pointer"
+                                        required
+                                    >
+                                        <option value="bebas">Obat Bebas (Hijau)</option>
+                                        <option value="bebas_terbatas">Bebas Terbatas (Biru)</option>
+                                        <option value="obat_keras">Obat Keras (Merah K)</option>
+                                        <option value="prekursor">Prekursor Farmasi</option>
+                                        <option value="psikotropika">Psikotropika (SIPNAP)</option>
+                                        <option value="narkotika">Narkotika (SIPNAP)</option>
+                                    </select>
+                                </div>
+                                <div class="col-span-12 sm:col-span-6 lg:col-span-3">
+                                    <label class="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Kategori / Rak <span class="text-destructive">*</span></label>
+                                    <select 
+                                        :id="'input-kategori-' + index" 
+                                        v-model="item.category_id" 
+                                        @change="(e) => {
+                                            const selectedCat = categories.find(c => c.id == item.category_id);
+                                            if (selectedCat) item.new_medicine_kategori = selectedCat.name;
+                                        }"
+                                        @keydown.enter.prevent="handleExpDateEnter(index)"
+                                        class="w-full h-9 bg-background border border-input rounded-md px-2.5 py-1 text-xs font-semibold text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors cursor-pointer"
+                                        required
+                                    >
+                                        <option value="" disabled>-- Pilih Kategori --</option>
+                                        <option v-for="c in categories" :key="c.id" :value="c.id">
+                                            {{ c.name }}
+                                        </option>
+                                    </select>
                                 </div>
                             </div>
 

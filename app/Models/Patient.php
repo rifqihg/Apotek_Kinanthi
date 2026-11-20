@@ -23,4 +23,9 @@ class Patient extends Model
     {
         return $this->hasMany(Prescription::class);
     }
+
+    public function counselings(): HasMany
+    {
+        return $this->hasMany(PatientCounseling::class);
+    }
 }

@@ -76,15 +76,17 @@ const stats = computed(() => {
     let expiredCount = 0;
 
     (props.medicines || []).forEach(m => {
-        (m.incoming_stocks || []).forEach(b => {
+        (m.warehouse_inventories || []).forEach(b => {
             if (isExpired(b.expired_date)) expiredCount++;
             else if (isNearExpiry(b.expired_date)) nearCount++;
         });
     });
 
     (props.rawMaterials || []).forEach(rm => {
-        if (isExpired(rm.expired_date)) expiredCount++;
-        else if (isNearExpiry(rm.expired_date)) nearCount++;
+        (rm.stocks || []).forEach(b => {
+            if (isExpired(b.expired_date)) expiredCount++;
+            else if (isNearExpiry(b.expired_date)) nearCount++;
+        });
     });
 
     return { nearCount, expiredCount };

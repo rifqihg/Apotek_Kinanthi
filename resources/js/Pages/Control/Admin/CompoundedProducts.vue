@@ -16,24 +16,25 @@ const activeFilterTab = ref('all');
 const stats = computed(() => {
     const list = props.products?.data || [];
     const total = props.products?.total ?? list.length;
-    const nearBud = list.filter(p => getDiff(p.beyond_use_date) <= 30).length;
-    const safeBud = list.filter(p => getDiff(p.beyond_use_date) > 30).length;
+    const nearBud = list.filter(p => getDiff(p.bud_date) <= 30).length;
+    const safeBud = list.filter(p => getDiff(p.bud_date) > 30).length;
     return { total, nearBud, safeBud };
 });
 
 const filteredProducts = computed(() => {
     let list = props.products?.data || [];
     if (activeFilterTab.value === 'near_bud') {
-        list = list.filter(p => getDiff(p.beyond_use_date) <= 30);
+        list = list.filter(p => getDiff(p.bud_date) <= 30);
     } else if (activeFilterTab.value === 'safe') {
-        list = list.filter(p => getDiff(p.beyond_use_date) > 30);
+        list = list.filter(p => getDiff(p.bud_date) > 30);
     }
     if (search.value && search.value.trim()) {
         const q = search.value.toLowerCase().trim();
         list = list.filter(p => 
             p.nama_produk?.toLowerCase().includes(q) ||
-            p.nomor_batch?.toLowerCase().includes(q) ||
-            p.tipe_racikan?.toLowerCase().includes(q)
+            p.batch_no?.toLowerCase().includes(q) ||
+            p.satuan?.toLowerCase().includes(q) ||
+            p.submission?.nama_racikan?.toLowerCase().includes(q)
         );
     }
     return list;
@@ -150,14 +151,14 @@ const budLabel = (bud) => {
 
         <!-- SISI KANAN: 2 METRIK KARTU BERDAMPINGAN (lg:col-span-4) -->
         <div class="lg:col-span-4 grid grid-cols-2 gap-2.5">
-            <!-- Card 1: Link ke Katalog Faktur -->
+            <!-- Card 1: Link ke Katalog Produk -->
             <Link 
-                :href="route('control.admin.medicines.faktur')" 
+                :href="route('control.admin.inventory.distribution')" 
                 class="bg-white dark:bg-card border border-slate-200/80 dark:border-border hover:border-slate-300 dark:hover:border-slate-700 rounded-xl p-3 sm:p-3.5 shadow-2xs flex flex-col justify-between transition-all group cursor-pointer h-full"
             >
                 <div class="flex items-center justify-between gap-1">
                     <span class="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-muted-foreground group-hover:text-blue-600 transition-colors truncate">
-                        KATALOG FAKTUR
+                        KATALOG PRODUK
                     </span>
                     <div class="w-6 h-6 rounded-full bg-blue-50 dark:bg-blue-950/50 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
                         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

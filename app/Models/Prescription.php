@@ -4,6 +4,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Prescription extends Model
 {
@@ -77,5 +78,15 @@ class Prescription extends Model
     public function prescriptionItems(): HasMany
     {
         return $this->hasMany(PrescriptionItem::class);
+    }
+
+    public function counselings(): HasMany
+    {
+        return $this->hasMany(PatientCounseling::class);
+    }
+
+    public function counseling(): HasOne
+    {
+        return $this->hasOne(PatientCounseling::class)->latestOfMany();
     }
 }

@@ -39,7 +39,7 @@ class ApotekerInventoryController extends Controller
             ->limit(50)
             ->get();
 
-        $medicines = Medicine::select(['id', 'kode_obat', 'nama_obat', 'satuan_stok', 'base_unit', 'selling_price', 'stok_total', 'category_id'])
+        $medicines = Medicine::select(['id', 'kode_obat', 'nama_obat', 'kategori', 'satuan_stok', 'base_unit', 'stok_total', 'category_id'])
             ->with(['warehouseInventories' => fn($q) => $q->select(['id', 'medicine_id', 'batch_no', 'expired_date', 'stock_on_hand', 'status', 'location_type'])
                 ->active()
                 ->where('stock_on_hand', '>', 0)

@@ -1,8 +1,8 @@
 <?php
 
 use App\Http\Controllers\ProfileController;
-use App\Http\Controllers\Control\Admin\{AdminCashierExportController, AdminController, AdminInventoryController, AdminMedicineController, AdminPricingController, AdminProcurementController, AdminReportController, AdminSalesExportController, AdminStockOpnameController, AdminUserController};
-use App\Http\Controllers\Control\Apoteker\{ApotekerController, ApotekerCompoundingController, ApotekerFormulaController, ApotekerInventoryController, ApotekerPrescriptionController};
+use App\Http\Controllers\Control\Admin\{AdminCashierExportController, AdminCategoryController, AdminController, AdminInventoryController, AdminMedicineController, AdminPricingController, AdminProcurementController, AdminProductController, AdminPurchasesExportController, AdminReportController, AdminSalesExportController, AdminStockOpnameController, AdminUserController};
+use App\Http\Controllers\Control\Apoteker\{ApotekerController, ApotekerCompoundingController, ApotekerCounselingController, ApotekerFormulaController, ApotekerInventoryController, ApotekerPrescriptionController};
 use App\Http\Controllers\Control\Kasir\KasirSaleController;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
@@ -45,6 +45,17 @@ Route::middleware(['auth', 'role:admin'])->prefix('control/admin')->name('contro
     Route::delete('/suppliers/{supplier}', [AdminProcurementController::class, 'destroySupplier'])->name('suppliers.destroy');
 
     // ─── MASTER DATA ─────────────────────────────────────────
+    // Master Kategori Produk (Rak & Pengelompokan Obat)
+    Route::get('/categories', [AdminCategoryController::class, 'index'])->name('categories');
+    Route::post('/categories', [AdminCategoryController::class, 'store'])->name('categories.store');
+    Route::put('/categories/{category}', [AdminCategoryController::class, 'update'])->name('categories.update');
+    Route::delete('/categories/{category}', [AdminCategoryController::class, 'destroy'])->name('categories.destroy');
+
+    // Master Produk Obat (Kelola & Assign Kategori)
+    Route::get('/products', [AdminProductController::class, 'index'])->name('products');
+    Route::put('/products/{medicine}/category', [AdminProductController::class, 'updateCategory'])->name('products.update-category');
+    Route::post('/products/bulk-assign', [AdminProductController::class, 'bulkAssignCategory'])->name('products.bulk-assign');
+
     Route::get('/medicines/faktur', [AdminMedicineController::class, 'medicinesFaktur'])->name('medicines.faktur');
     Route::get('/medicines', [AdminMedicineController::class, 'medicinesFaktur'])->name('medicines');
     Route::post('/medicines/{medicine}/photo', [AdminMedicineController::class, 'updateMedicinePhoto'])->name('medicines.updatePhoto');
@@ -108,6 +119,18 @@ Route::middleware(['auth', 'role:admin,apoteker'])->prefix('control/admin')->nam
     // Shared Stock Opname Worksheet & Reconciliation (Admin & Apoteker)
     Route::get('/stock-opname/{id}', [AdminStockOpnameController::class, 'stockOpnameShow'])->name('stock-opname.show');
     Route::post('/stock-opname/{id}/adjust', [AdminStockOpnameController::class, 'stockOpnameAdjust'])->name('stock-opname.adjust');
+
+    // Laporan Kartu Stok (Audit Aliran Barang - Format Standar Nuta Cloud / Apotek)
+    Route::get('/reports/stock-card', [AdminReportController::class, 'stockCard'])->name('reports.stock-card');
+
+    // Laporan Ketersediaan Stok (Snapshot Fisik & Buffer Defekta Apotek)
+    Route::get('/reports/stock-availability', [AdminReportController::class, 'stockAvailability'])->name('reports.stock-availability');
+
+    // Laporan Pembelian (Pengadaan Obat dari Distributor / PBF)
+    Route::get('/reports/purchases', [AdminReportController::class, 'purchasesReport'])->name('reports.purchases');
+    Route::get('/reports/purchases/export', [AdminPurchasesExportController::class, 'exportPurchases'])->name('reports.purchases.export');
+    Route::get('/reports/purchases/export-pdf', [AdminPurchasesExportController::class, 'exportPurchasesPdf'])->name('reports.purchases.export-pdf');
+    Route::get('/reports/purchases/faktur-items', [AdminReportController::class, 'fakturItems'])->name('reports.purchases.faktur-items');
 });
 
 // ═══════════════════════════════════════════════════════════
@@ -153,6 +176,11 @@ Route::middleware(['auth', 'role:apoteker'])->prefix('control/apoteker')->name('
     Route::post('/patients/quick-store', [ApotekerPrescriptionController::class, 'storePatient'])->name('patients.store');
     Route::post('/prescriptions/items/{id}/start-compounding', [ApotekerPrescriptionController::class, 'startCompounding'])->name('prescriptions.items.start-compounding');
     Route::patch('/prescriptions/items/{id}/complete', [ApotekerPrescriptionController::class, 'completeItem'])->name('prescriptions.items.complete');
+
+    // Konseling Pasien (Register Pelayanan Farmasi Klinis)
+    Route::get('/counselings', [ApotekerCounselingController::class, 'index'])->name('counselings.index');
+    Route::post('/counselings', [ApotekerCounselingController::class, 'store'])->name('counselings.store');
+    Route::delete('/counselings/{id}', [ApotekerCounselingController::class, 'destroy'])->name('counselings.destroy');
 
     // Laporan & Log Audit
     Route::get('/reports/sipnap', [ApotekerInventoryController::class, 'sipnapReport'])->name('reports.sipnap');

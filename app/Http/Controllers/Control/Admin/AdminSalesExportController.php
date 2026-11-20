@@ -28,12 +28,14 @@ class AdminSalesExportController extends Controller
     private function getSalesQuery(string $startDate, string $endDate)
     {
         $paidFilter = fn($q) => $q->where('item_type', 'obat_jadi')
-            ->whereHas('sale', fn($sq) => $sq->where('status', 'paid')->whereDate('created_at', '>=', $startDate)->whereDate('created_at', '<=', $endDate));
+            ->whereHas('sale', fn($sq) => $sq->where('status', 'paid')->whereDate('created_at', '>=', $startDate)->whereDate('created_at', '<=', $endDate))
+            ->where('quantity', '>', 0);
 
         return Medicine::query()
             ->with(['latestActiveIncomingStock', 'warehouseInventories:id,medicine_id,batch_no'])
             ->withSum(['saleItems as terjual' => $paidFilter], 'quantity')
             ->withSum(['saleItems as total_penjualan' => $paidFilter], 'subtotal')
+            ->whereHas('saleItems', $paidFilter)
             ->orderBy('nama_obat');
     }
 
@@ -43,11 +45,13 @@ class AdminSalesExportController extends Controller
     private function getCompoundedSalesQuery(string $startDate, string $endDate)
     {
         $paidFilter = fn($q) => $q->where('item_type', 'racikan')
-            ->whereHas('sale', fn($sq) => $sq->where('status', 'paid')->whereDate('created_at', '>=', $startDate)->whereDate('created_at', '<=', $endDate));
+            ->whereHas('sale', fn($sq) => $sq->where('status', 'paid')->whereDate('created_at', '>=', $startDate)->whereDate('created_at', '<=', $endDate))
+            ->where('quantity', '>', 0);
 
         return CompoundedProduct::query()
             ->withSum(['saleItems as terjual' => $paidFilter], 'quantity')
             ->withSum(['saleItems as total_penjualan' => $paidFilter], 'subtotal')
+            ->whereHas('saleItems', $paidFilter)
             ->orderBy('nama_produk');
     }
 

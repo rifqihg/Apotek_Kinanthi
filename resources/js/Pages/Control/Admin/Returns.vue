@@ -24,7 +24,7 @@ const timeFilter = ref(props.filters?.time_filter || 'all');
 const supplierFilter = ref(props.filters?.supplier_id || '');
 
 const handleLiveSearch = useDebounceFn((query) => {
-    router.get(route('control.admin.returns'), {
+    router.get(route('control.admin.returns.index'), {
         search: query || undefined,
         date: date.value || undefined,
         time_filter: timeFilter.value !== 'all' ? timeFilter.value : undefined,
@@ -110,7 +110,7 @@ const resetAllFilters = () => {
     timeFilter.value = 'all';
     supplierFilter.value = '';
     if (props.filters?.search || props.filters?.date || (props.filters?.time_filter && props.filters.time_filter !== 'all') || props.filters?.supplier_id) {
-        router.get(route('control.admin.returns'), {}, { preserveState: true, replace: true, only: ['returns', 'filters'] });
+        router.get(route('control.admin.returns.index'), {}, { preserveState: true, replace: true, only: ['returns', 'filters'] });
     }
 };
 

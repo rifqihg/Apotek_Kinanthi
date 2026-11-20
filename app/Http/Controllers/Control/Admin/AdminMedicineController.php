@@ -10,6 +10,7 @@ use App\Models\Control\Medicine;
 use App\Models\Control\RawMaterial;
 use App\Models\Control\RawMaterialStock;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -198,7 +199,15 @@ class AdminMedicineController extends Controller
     {
         $search = $request->query('search');
 
-        $query = CompoundedProduct::with(['submission.user', 'creator']);
+        $query = CompoundedProduct::select([
+            'id', 'compounding_submission_id', 'nama_produk', 'batch_no',
+            'tanggal_racik', 'bud_date', 'qty_hasil', 'satuan',
+            'harga_jual', 'created_by', 'created_at',
+        ])->with([
+            'submission:id,user_id,nama_racikan',
+            'submission.user:id,name',
+            'creator:id,name',
+        ]);
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -414,6 +423,8 @@ class AdminMedicineController extends Controller
             $old,
             $validated
         );
+
+        Cache::forget('medicines_stock_card_dropdown');
 
         return redirect()->back()->with('success', 'Pengaturan obat berhasil diperbarui.');
     }

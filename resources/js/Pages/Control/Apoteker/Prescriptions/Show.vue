@@ -1,6 +1,6 @@
 <script setup>
-import { Head, Link, router } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { ref, computed } from 'vue';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
 
 defineOptions({ layout: ControlLayout });
@@ -47,6 +47,54 @@ const startCompounding = (itemId) => {
 
 const completeItem = (itemId) => {
     router.patch(route('control.apoteker.prescriptions.items.complete', itemId), {}, { preserveScroll: true });
+};
+
+// Konseling Pasien Integration (Permenkes 73/2016)
+const showCounselingModal = ref(false);
+
+const autoMedicineSummary = computed(() => {
+    if (!props.prescription?.prescription_items) return '';
+    return props.prescription.prescription_items.map(item => {
+        const name = item.medicine?.nama_obat || item.compounded_product?.nama_produk || item.custom_formula_name || 'Obat';
+        const qty = Number(item.quantity);
+        const unit = item.unit || 'Pcs';
+        const usage = item.usage_instructions ? ` [${item.usage_instructions}]` : '';
+        return `${name} (${qty} ${unit})${usage}`;
+    }).join('\n');
+});
+
+const counselingForm = useForm({
+    counseling_date: new Date().toISOString().split('T')[0],
+    patient_id: props.prescription?.patient_id || '',
+    prescription_id: props.prescription?.id || '',
+    diagnosis: '',
+    medicines_summary: '',
+    counseling_material: '',
+    follow_up: '',
+});
+
+const openCounselingModal = () => {
+    counselingForm.counseling_date = new Date().toISOString().split('T')[0];
+    counselingForm.patient_id = props.prescription?.patient_id;
+    counselingForm.prescription_id = props.prescription?.id;
+    counselingForm.medicines_summary = autoMedicineSummary.value;
+
+    // Hubungkan catatan telaah klinis apoteker agar tidak perlu ketik ulang
+    if (props.prescription?.screening_notes && !counselingForm.counseling_material) {
+        counselingForm.counseling_material = `[Catatan Skrining: ${props.prescription.screening_notes}]\n`;
+    }
+
+    counselingForm.clearErrors();
+    showCounselingModal.value = true;
+};
+
+const submitCounseling = () => {
+    counselingForm.post(route('control.apoteker.counselings.store'), {
+        preserveScroll: true,
+        onSuccess: () => {
+            showCounselingModal.value = false;
+        }
+    });
 };
 </script>
 
@@ -209,7 +257,77 @@ const completeItem = (itemId) => {
             </table>
         </div>
 
-        <!-- Section 3: Status Actions -->
+        <!-- Section 3: Pelayanan Farmasi Klinis: Konseling Pasien -->
+        <div class="bg-card border border-border rounded-lg p-6 shadow-sm">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2">
+                    <svg class="w-5 h-5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                    </svg>
+                    <h2 class="text-foreground font-semibold text-sm">Pelayanan Farmasi Klinis: Konseling Pasien</h2>
+                </div>
+                <Link 
+                    :href="route('control.apoteker.counselings.index')"
+                    class="text-xs text-primary hover:underline font-medium inline-flex items-center gap-1"
+                >
+                    <span>Buka Register Konseling</span>
+                    <span>&rarr;</span>
+                </Link>
+            </div>
+
+            <!-- Jika SUDAH ada catatan konseling -->
+            <div v-if="prescription.counseling" class="bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/40 rounded-lg p-4 space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-emerald-200/40 dark:border-emerald-800/40">
+                    <div class="flex items-center gap-2">
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-600 text-white">
+                            <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>
+                            Konseling Terlaksana
+                        </span>
+                        <span class="text-xs text-muted-foreground">Tgl: {{ formatDate(prescription.counseling.counseling_date) }}</span>
+                    </div>
+                    <span class="text-xs font-medium text-foreground">
+                        Apoteker: <strong class="text-emerald-700 dark:text-emerald-300">{{ prescription.counseling.pharmacist?.name || '-' }}</strong>
+                    </span>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div>
+                        <p class="font-semibold text-muted-foreground uppercase tracking-wider text-[10px]">Diagnosis Medis</p>
+                        <p class="font-medium text-foreground mt-0.5">{{ prescription.counseling.diagnosis || '-' }}</p>
+                    </div>
+                    <div>
+                        <p class="font-semibold text-muted-foreground uppercase tracking-wider text-[10px]">Tindak Lanjut (Follow Up)</p>
+                        <p class="font-medium text-foreground mt-0.5">{{ prescription.counseling.follow_up || '-' }}</p>
+                    </div>
+                    <div class="md:col-span-2">
+                        <p class="font-semibold text-muted-foreground uppercase tracking-wider text-[10px]">Materi Konseling yang Diberikan</p>
+                        <div class="mt-1 p-2.5 bg-background border border-border rounded-md text-foreground whitespace-pre-line leading-relaxed">
+                            {{ prescription.counseling.counseling_material }}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Jika BELUM ada catatan konseling -->
+            <div v-else class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-muted/20 border border-border/70 rounded-lg">
+                <div class="space-y-0.5">
+                    <p class="text-xs font-semibold text-foreground">Resep ini belum memiliki catatan konseling pasien.</p>
+                    <p class="text-xs text-muted-foreground">Catat sesi edukasi penggunaan obat, aturan pakai, dan pantangan sebelum obat diserahkan.</p>
+                </div>
+                <button 
+                    type="button" 
+                    @click="openCounselingModal"
+                    class="h-9 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-md shadow-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                >
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                    </svg>
+                    <span>Catat Konseling Pasien</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Section 4: Status Actions -->
         <div class="bg-card border border-border rounded-lg p-6 shadow-sm">
             <h2 class="text-foreground font-semibold text-sm mb-4">Aksi Proses Resep</h2>
             
@@ -245,6 +363,111 @@ const completeItem = (itemId) => {
                 <span :class="statusColor(prescription.status)" class="text-xs px-2.5 py-0.5 rounded-md font-semibold uppercase tracking-wider border inline-block">
                     {{ prescription.status ? prescription.status.replace(/_/g, ' ') : 'unknown' }}
                 </span>
+            </div>
+        </div>
+        <!-- MODAL FORM KONSELING RESEP -->
+        <div v-if="showCounselingModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+            <div class="bg-card border border-border rounded-xl shadow-xl w-full max-w-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+                <div class="px-5 py-4 border-b border-border flex items-center justify-between bg-muted/30">
+                    <div>
+                        <h2 class="text-base font-bold text-foreground">Catat Konseling Pasien</h2>
+                        <p class="text-xs text-muted-foreground">{{ prescription.prescription_number }} — {{ prescription.patient?.name }}</p>
+                    </div>
+                    <button type="button" @click="showCounselingModal = false" class="text-muted-foreground hover:text-foreground p-1">✕</button>
+                </div>
+
+                <form @submit.prevent="submitCounseling" class="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+                    <div class="space-y-3.5">
+                        <!-- Tanggal & Pasien Info -->
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-semibold text-foreground mb-1">Tanggal Konseling <span class="text-destructive">*</span></label>
+                                <input 
+                                    type="date" 
+                                    v-model="counselingForm.counseling_date" 
+                                    required
+                                    class="w-full h-9 px-3 bg-muted/20 border border-border rounded-lg text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                                />
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-foreground mb-1">Pasien Penerima</label>
+                                <input 
+                                    type="text" 
+                                    :value="prescription.patient?.name" 
+                                    disabled
+                                    class="w-full h-9 px-3 bg-muted/40 border border-border rounded-lg text-xs text-muted-foreground cursor-not-allowed"
+                                />
+                            </div>
+                        </div>
+
+                        <!-- Diagnosis -->
+                        <div>
+                            <label class="block text-xs font-semibold text-foreground mb-1">Diagnosis / Keluhan Pasien</label>
+                            <input 
+                                type="text" 
+                                v-model="counselingForm.diagnosis" 
+                                placeholder="Misal: Hipertensi, DM Tipe 2, ISPA, Batuk Alergi"
+                                class="w-full h-9 px-3 bg-muted/20 border border-border rounded-lg text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                            />
+                        </div>
+
+                        <!-- Obat yang Diberikan (Auto-Populated from Prescription Items) -->
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="block text-xs font-semibold text-foreground">Obat yang Diberikan <span class="text-destructive">*</span></label>
+                                <span class="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">Otomatis dari resep</span>
+                            </div>
+                            <textarea 
+                                v-model="counselingForm.medicines_summary" 
+                                rows="3" 
+                                required
+                                class="w-full p-2.5 bg-muted/20 border border-border rounded-lg text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono"
+                            ></textarea>
+                            <p v-if="counselingForm.errors.medicines_summary" class="text-destructive text-[11px] mt-1">{{ counselingForm.errors.medicines_summary }}</p>
+                        </div>
+
+                        <!-- Materi Konseling -->
+                        <div>
+                            <label class="block text-xs font-semibold text-foreground mb-1">Materi Konseling <span class="text-destructive">*</span></label>
+                            <textarea 
+                                v-model="counselingForm.counseling_material" 
+                                rows="3" 
+                                required
+                                placeholder="Edukasi penggunaan obat: aturan minum (sebelum/sesudah makan), potensi efek samping, cara simpan, pantangan..."
+                                class="w-full p-2.5 bg-muted/20 border border-border rounded-lg text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                            ></textarea>
+                            <p v-if="counselingForm.errors.counseling_material" class="text-destructive text-[11px] mt-1">{{ counselingForm.errors.counseling_material }}</p>
+                        </div>
+
+                        <!-- Tindak Lanjut -->
+                        <div>
+                            <label class="block text-xs font-semibold text-foreground mb-1">Tindak Lanjut (Follow Up)</label>
+                            <textarea 
+                                v-model="counselingForm.follow_up" 
+                                rows="2" 
+                                placeholder="Misal: Monitoring kepatuhan, jadwal periksa tensi minggu depan, lapor jika pusing berlanjut..."
+                                class="w-full p-2.5 bg-muted/20 border border-border rounded-lg text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                            ></textarea>
+                        </div>
+                    </div>
+
+                    <div class="pt-3 border-t border-border flex items-center justify-end gap-2">
+                        <button 
+                            type="button" 
+                            @click="showCounselingModal = false" 
+                            class="h-9 px-4 text-xs font-medium text-muted-foreground hover:bg-muted rounded-lg transition-colors cursor-pointer"
+                        >
+                            Batal
+                        </button>
+                        <button 
+                            type="submit" 
+                            :disabled="counselingForm.processing"
+                            class="h-9 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+                        >
+                            {{ counselingForm.processing ? 'Menyimpan...' : 'Simpan & Verifikasi Konseling' }}
+                        </button>
+                    </div>
+                </form>
             </div>
         </div>
     </div>
