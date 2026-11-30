@@ -3,6 +3,16 @@ import ControlLayout from '@/Layouts/ControlLayout.vue';
 import { Head, Link, useForm, router } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/Components/ui/table';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/Components/ui/alert-dialog';
 
 defineOptions({ layout: ControlLayout });
 
@@ -201,8 +211,18 @@ const submitForm = () => {
     }
 };
 
+const isDeleteDialogOpen = ref(false);
+const deleteTarget = ref(null);
+
 const deleteMaterial = (m) => {
-    if (!confirm(`Hapus bahan baku "${m.nama_bahan}"? Tindakan ini tidak dapat diurungkan.`)) return;
+    deleteTarget.value = m;
+    isDeleteDialogOpen.value = true;
+};
+
+const confirmDeleteMaterial = () => {
+    const m = deleteTarget.value;
+    isDeleteDialogOpen.value = false;
+    if (!m) return;
     router.delete(route('control.admin.raw-materials.destroy', m.id), { preserveScroll: true });
 };
 </script>
@@ -666,4 +686,21 @@ const deleteMaterial = (m) => {
         </div>
     </div>
 </Teleport>
+
+<AlertDialog v-model:open="isDeleteDialogOpen">
+    <AlertDialogContent class="sm:max-w-[420px] rounded-xl">
+        <AlertDialogHeader>
+            <AlertDialogTitle>Hapus Bahan Baku?</AlertDialogTitle>
+            <AlertDialogDescription>
+                Hapus bahan baku "{{ deleteTarget?.nama_bahan }}"? Tindakan ini tidak dapat diurungkan.
+            </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter class="gap-2 sm:gap-0">
+            <AlertDialogCancel class="rounded-lg">Batal</AlertDialogCancel>
+            <AlertDialogAction class="bg-destructive hover:bg-destructive/90 text-white rounded-lg" @click="confirmDeleteMaterial">
+                Ya, Hapus
+            </AlertDialogAction>
+        </AlertDialogFooter>
+    </AlertDialogContent>
+</AlertDialog>
 </template>

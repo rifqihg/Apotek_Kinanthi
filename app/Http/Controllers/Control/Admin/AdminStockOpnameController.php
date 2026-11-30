@@ -53,7 +53,7 @@ class AdminStockOpnameController extends Controller
         ];
 
         return Inertia::render('Control/Admin/StockOpname', [
-            'opnames' => $query->latest()->paginate(25)->withQueryString(),
+            'opnames' => $query->latest()->paginate(15)->withQueryString(),
             'stats' => $stats,
             'filters' => [
                 'search' => $search ?? '',

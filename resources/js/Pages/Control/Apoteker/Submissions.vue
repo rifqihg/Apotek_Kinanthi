@@ -177,6 +177,15 @@ const getItemUnit = (detail) => {
     return rm?.satuan_dasar_penggunaan || rm?.satuan_ukur || 'g';
 };
 
+const getDaysUntilDate = (dateStr) => {
+    if (!dateStr) return null;
+    const target = new Date(dateStr);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    target.setHours(0, 0, 0, 0);
+    return Math.ceil((target - today) / (1000 * 60 * 60 * 24));
+};
+
 const total_massa_neto_bahan = computed(() => {
     return form.bahan_baku.reduce((sum, item) => {
         return sum + calculateItemNeto(item);
@@ -847,8 +856,19 @@ if (prefillItemId) {
                                 </div>
 
                                 <!-- FEFO Suggestion & Real-time Stock Monitor -->
-                                <div v-if="d.id_batch" class="mt-3 bg-muted/50 border border-border rounded-md px-3 py-2 flex items-center gap-2">
-                                    <div class="p-1 rounded-md bg-primary/10 text-primary">
+                                <div
+                                    v-if="d.id_batch"
+                                    class="mt-3 border rounded-md px-3 py-2 flex items-center gap-2"
+                                    :class="d.fefo_info && !d.fefo_info.empty && !d.fefo_info.error && getDaysUntilDate(d.fefo_info.expired_date) <= 30
+                                        ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800/60'
+                                        : 'bg-muted/50 border-border'"
+                                >
+                                    <div
+                                        class="p-1 rounded-md"
+                                        :class="d.fefo_info && !d.fefo_info.empty && !d.fefo_info.error && getDaysUntilDate(d.fefo_info.expired_date) <= 30
+                                            ? 'bg-amber-200/70 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300'
+                                            : 'bg-primary/10 text-primary'"
+                                    >
                                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                     </div>
                                     <div class="flex-1 text-xs">
@@ -864,6 +884,12 @@ if (prefillItemId) {
                                                     Rekomendasi FEFO: <span class="bg-background border border-border px-1.5 py-0.5 rounded font-medium text-foreground tracking-wide">{{ d.fefo_info.batch_no }}</span> 
                                                     <span class="mx-1.5 text-muted-foreground">|</span> 
                                                     Exp: <strong class="text-foreground">{{ new Date(d.fefo_info.expired_date).toLocaleDateString('id-ID', {day:'numeric', month:'short', year:'numeric'}) }}</strong>
+                                                    <span
+                                                        v-if="getDaysUntilDate(d.fefo_info.expired_date) <= 30"
+                                                        class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 font-bold text-[10px]"
+                                                    >
+                                                        ED Dekat ({{ getDaysUntilDate(d.fefo_info.expired_date) }} hari lagi) — Perhatikan Batas BUD
+                                                    </span>
                                                     <span class="mx-1.5 text-muted-foreground">|</span> 
                                                     Sisa stok fisik: <strong :class="isOverstock(d) ? 'text-red-600 font-bold' : 'text-foreground'">{{ getRemaining(d) }}</strong>
                                                 </template>

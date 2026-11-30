@@ -1,6 +1,8 @@
 <script setup>
 import ControlLayout from '@/Layouts/ControlLayout.vue';
+import PaginationBar from '@/Components/PaginationBar.vue';
 import { Head, Link, useForm, router } from '@inertiajs/vue3';
+import { toast } from '@/Components/ui/toast';
 import { ref, computed, watch } from 'vue';
 import { useDebounceFn } from '@vueuse/core';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/Components/ui/table';
@@ -8,15 +10,196 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 defineOptions({ layout: ControlLayout });
 
 const props = defineProps({
+    activeTab: {
+        type: String,
+        default: 'returns',
+    },
     returns: Object,
     stats: Object,
     suppliers: Array,
     activeIncomingStocks: Array,
+    disposalStats: {
+        type: Object,
+        default: () => ({ expired_count: 0, near_expired_count: 0, quarantined_count: 0, destroyed_count: 0 }),
+    },
+    disposalBatches: {
+        type: Array,
+        default: () => [],
+    },
+    destructionLogs: Object,
     filters: {
         type: Object,
         default: () => ({}),
     },
 });
+
+const currentTab = ref(props.activeTab || 'returns');
+watch(() => props.activeTab, (val) => {
+    if (val) currentTab.value = val;
+});
+
+const disposalFilter = ref('all'); // 'all' | 'expired' | 'quarantined' | 'near'
+const disposalSearch = ref('');
+
+const filteredDisposalBatches = computed(() => {
+    let list = props.disposalBatches || [];
+
+    if (disposalFilter.value === 'expired') {
+        list = list.filter(b => b.is_expired && !b.is_quarantined);
+    } else if (disposalFilter.value === 'quarantined') {
+        list = list.filter(b => b.is_quarantined);
+    } else if (disposalFilter.value === 'near') {
+        list = list.filter(b => !b.is_expired && !b.is_quarantined);
+    }
+
+    if (disposalSearch.value) {
+        const q = disposalSearch.value.toLowerCase().trim();
+        list = list.filter(b =>
+            (b.item_name || '').toLowerCase().includes(q) ||
+            (b.item_code || '').toLowerCase().includes(q) ||
+            (b.batch_no || '').toLowerCase().includes(q) ||
+            (b.location_label || '').toLowerCase().includes(q)
+        );
+    }
+
+    return list;
+});
+
+const disposalPage = ref(1);
+const disposalPerPage = 10;
+
+watch([disposalFilter, disposalSearch], () => {
+    disposalPage.value = 1;
+});
+
+const disposalTotalPages = computed(() => Math.ceil(filteredDisposalBatches.value.length / disposalPerPage) || 1);
+
+watch(disposalTotalPages, (total) => {
+    if (disposalPage.value > total) disposalPage.value = total;
+});
+
+const paginatedDisposalBatches = computed(() => {
+    const start = (disposalPage.value - 1) * disposalPerPage;
+    return filteredDisposalBatches.value.slice(start, start + disposalPerPage);
+});
+
+const getBatchKey = (b) => `${b.source_type}-${b.batch_id}`;
+const selectedBatchKeys = ref([]);
+
+const isAllVisibleSelected = computed(() => {
+    const visible = paginatedDisposalBatches.value;
+    return visible.length > 0 && visible.every(b => selectedBatchKeys.value.includes(getBatchKey(b)));
+});
+
+const toggleSelectAllVisible = () => {
+    const visibleKeys = paginatedDisposalBatches.value.map(getBatchKey);
+    if (isAllVisibleSelected.value) {
+        selectedBatchKeys.value = selectedBatchKeys.value.filter(k => !visibleKeys.includes(k));
+    } else {
+        const merged = new Set([...selectedBatchKeys.value, ...visibleKeys]);
+        selectedBatchKeys.value = Array.from(merged);
+    }
+};
+
+const showDestroyModal = ref(false);
+const destroyForm = useForm({
+    items: [],
+    destruction_method: 'Dibakar di Insinerator / Pihak Ketiga Berizin',
+    witness_name: 'Apoteker Kinanthi',
+    reason: 'Obat telah melewati tanggal kedaluwarsa (ED)',
+    notes: '',
+});
+
+const mapBatchToDestroyItem = (batch) => ({
+    key: getBatchKey(batch),
+    source_type: batch.source_type,
+    batch_id: batch.batch_id,
+    item_name: batch.item_name,
+    batch_no: batch.batch_no,
+    unit: batch.unit,
+    max_qty: batch.stock_on_hand,
+    qty_destroy: batch.stock_on_hand,
+});
+
+const openDestroyModal = (batch) => {
+    destroyForm.items = [mapBatchToDestroyItem(batch)];
+    destroyForm.destruction_method = 'Dibakar di Insinerator / Pihak Ketiga Berizin';
+    destroyForm.witness_name = 'Apoteker Kinanthi';
+    destroyForm.reason = batch.source_type === 'compounded_product'
+        ? 'Produk racikan telah melewati Beyond Use Date (BUD)'
+        : (batch.is_expired ? 'Obat telah melewati tanggal kedaluwarsa (ED)' : 'Sediaan rusak / tidak memenuhi syarat mutu');
+    destroyForm.notes = '';
+    showDestroyModal.value = true;
+};
+
+const openBulkDestroyModal = () => {
+    const selected = (props.disposalBatches || []).filter(b => selectedBatchKeys.value.includes(getBatchKey(b)));
+    if (!selected.length) return;
+    destroyForm.items = selected.map(mapBatchToDestroyItem);
+    destroyForm.destruction_method = 'Dibakar di Insinerator / Pihak Ketiga Berizin';
+    destroyForm.witness_name = 'Apoteker Kinanthi';
+    destroyForm.reason = 'Sediaan farmasi / racikan telah kedaluwarsa atau tidak memenuhi syarat mutu';
+    destroyForm.notes = '';
+    showDestroyModal.value = true;
+};
+
+const removeDestroyItem = (idx) => {
+    if (destroyForm.items.length > 1) {
+        destroyForm.items.splice(idx, 1);
+    }
+};
+
+const submitDestroy = () => {
+    destroyForm.transform((data) => ({
+        items: data.items.map(it => ({
+            source_type: it.source_type,
+            batch_id: it.batch_id,
+            qty_destroy: it.qty_destroy,
+        })),
+        destruction_method: data.destruction_method,
+        witness_name: data.witness_name,
+        reason: data.reason,
+        notes: data.notes,
+    })).post(route('control.admin.returns.destroy'), {
+        preserveScroll: true,
+        onSuccess: () => {
+            showDestroyModal.value = false;
+            selectedBatchKeys.value = [];
+            destroyForm.reset();
+        },
+        onError: (errors) => {
+            const msg = Object.values(errors)[0] || 'Gagal memproses pemusnahan.';
+            toast.error('Gagal', { description: msg });
+        },
+    });
+};
+
+const handleQuarantine = (batch, action) => {
+    router.post(route('control.admin.returns.quarantine'), {
+        source_type: batch.source_type,
+        batch_id: batch.batch_id,
+        action,
+    }, {
+        preserveScroll: true,
+        onError: (errors) => {
+            const msg = Object.values(errors)[0] || 'Gagal memperbarui status karantina.';
+            toast.error('Gagal', { description: msg });
+        },
+    });
+};
+
+const openReturnFromBatch = (batch) => {
+    if (!batch.incoming_stock_id || !batch.supplier_id) return;
+    selectedSupplierId.value = batch.supplier_id;
+    form.incoming_stock_id = batch.incoming_stock_id;
+    form.satuan_level = 'terkecil';
+    form.alasan_retur = 'Mendekati Kadaluarsa (ED)';
+    showModal.value = true;
+};
+
+const disposalAlertBadgeCount = computed(() =>
+    (props.disposalStats?.expired_count || 0) + (props.disposalStats?.quarantined_count || 0)
+);
 
 const search = ref(props.filters?.search || '');
 const date = ref(props.filters?.date || '');
@@ -207,7 +390,9 @@ const maxQtyInput = computed(() => {
 // Submit form
 const submitReturn = () => {
     if (convertedQtyToReturn.value > maxQty.value) {
-        alert('Kuantitas melebihi batas stok tersedia!');
+        toast.warning('Stok Tidak Mencukupi', {
+            description: 'Kuantitas retur melebihi batas stok tersedia pada faktur ini.',
+        });
         return;
     }
     
@@ -229,9 +414,43 @@ const submitReturn = () => {
 </script>
 
 <template>
-    <Head title="Retur Obat ke Supplier" />
+    <Head title="Retur & Pemusnahan Obat" />
 
-    <div class="space-y-8">
+    <div class="space-y-6">
+        <!-- TAB NAVIGASI UTAMA -->
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+            <div class="flex items-center gap-2">
+                <button
+                    type="button"
+                    @click="currentTab = 'returns'"
+                    class="h-9 px-4 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2"
+                    :class="currentTab === 'returns'
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
+                        : 'bg-card border border-border text-muted-foreground hover:text-foreground'"
+                >
+                    <span>Retur ke PBF</span>
+                </button>
+                <button
+                    type="button"
+                    @click="currentTab = 'disposal'"
+                    class="h-9 px-4 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2"
+                    :class="currentTab === 'disposal'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'bg-card border border-border text-muted-foreground hover:text-foreground'"
+                >
+                    <span>Karantina &amp; Pemusnahan ED</span>
+                    <span
+                        v-if="disposalAlertBadgeCount > 0"
+                        class="px-1.5 py-0.5 rounded-full text-[10px] font-bold"
+                        :class="currentTab === 'disposal' ? 'bg-white/20 text-white' : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'"
+                    >
+                        {{ disposalAlertBadgeCount }}
+                    </span>
+                </button>
+            </div>
+        </div>
+
+        <div v-if="currentTab === 'returns'" class="space-y-8">
         <!-- BENTO COCKPIT HEADER -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
             <!-- SISI KIRI: KONSOL OPERASIONAL & ACTION BAR (lg:col-span-8) -->
@@ -517,6 +736,372 @@ const submitReturn = () => {
             </div>
         </div>
         </div>
+
+        <!-- TAB 2: KARANTINA & PEMUSNAHAN ED + BAP PDF -->
+        <div v-if="currentTab === 'disposal'" class="space-y-6">
+            <!-- 4 KPI CARDS (Bento Metric Style) -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div class="bg-white dark:bg-card border border-rose-200 dark:border-rose-900/60 rounded-xl p-3 sm:p-3.5 shadow-2xs flex flex-col justify-between h-full">
+                    <div class="flex items-center justify-between gap-1">
+                        <span class="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400 truncate">Sudah Kedaluwarsa</span>
+                        <div class="w-6 h-6 rounded-full bg-rose-50 dark:bg-rose-950/50 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+                        </div>
+                    </div>
+                    <div class="my-1 truncate">
+                        <span class="text-2xl sm:text-3xl font-bold tracking-tight text-rose-600 dark:text-rose-400 leading-none tabular-nums">{{ disposalStats?.expired_count || 0 }}</span>
+                        <span class="text-xs sm:text-sm font-normal text-muted-foreground ml-1">Batch</span>
+                    </div>
+                    <p class="text-[11px] font-medium text-slate-400 dark:text-muted-foreground truncate">Otomatis diblokir dari jual/racik</p>
+                </div>
+
+                <div class="bg-white dark:bg-card border border-amber-200 dark:border-amber-900/60 rounded-xl p-3 sm:p-3.5 shadow-2xs flex flex-col justify-between h-full">
+                    <div class="flex items-center justify-between gap-1">
+                        <span class="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 truncate">Dalam Karantina</span>
+                        <div class="w-6 h-6 rounded-full bg-amber-50 dark:bg-amber-950/50 flex items-center justify-center text-amber-600 dark:text-amber-400 shrink-0">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg>
+                        </div>
+                    </div>
+                    <div class="my-1 truncate">
+                        <span class="text-2xl sm:text-3xl font-bold tracking-tight text-amber-600 dark:text-amber-400 leading-none tabular-nums">{{ disposalStats?.quarantined_count || 0 }}</span>
+                        <span class="text-xs sm:text-sm font-normal text-muted-foreground ml-1">Batch</span>
+                    </div>
+                    <p class="text-[11px] font-medium text-slate-400 dark:text-muted-foreground truncate">Siap retur PBF / dimusnahkan</p>
+                </div>
+
+                <div class="bg-white dark:bg-card border border-slate-200/80 dark:border-border rounded-xl p-3 sm:p-3.5 shadow-2xs flex flex-col justify-between h-full">
+                    <div class="flex items-center justify-between gap-1">
+                        <span class="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-muted-foreground truncate">Mendekati ED (&le; 90 Hr)</span>
+                        <div class="w-6 h-6 rounded-full bg-slate-50 dark:bg-muted flex items-center justify-center text-slate-600 dark:text-muted-foreground shrink-0">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                        </div>
+                    </div>
+                    <div class="my-1 truncate">
+                        <span class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-foreground leading-none tabular-nums">{{ disposalStats?.near_expired_count || 0 }}</span>
+                        <span class="text-xs sm:text-sm font-normal text-muted-foreground ml-1">Batch</span>
+                    </div>
+                    <p class="text-[11px] font-medium text-slate-400 dark:text-muted-foreground truncate">Prioritas FEFO / cek retur</p>
+                </div>
+
+                <div class="bg-white dark:bg-card border border-slate-200/80 dark:border-border rounded-xl p-3 sm:p-3.5 shadow-2xs flex flex-col justify-between h-full">
+                    <div class="flex items-center justify-between gap-1">
+                        <span class="text-[9.5px] sm:text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 truncate">Berita Acara (BAP)</span>
+                        <div class="w-6 h-6 rounded-full bg-emerald-50 dark:bg-emerald-950/50 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                        </div>
+                    </div>
+                    <div class="my-1 truncate">
+                        <span class="text-2xl sm:text-3xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 leading-none tabular-nums">{{ disposalStats?.destroyed_count || 0 }}</span>
+                        <span class="text-xs sm:text-sm font-normal text-muted-foreground ml-1">Dokumen</span>
+                    </div>
+                    <p class="text-[11px] font-medium text-slate-400 dark:text-muted-foreground truncate">Arsip pemusnahan resmi</p>
+                </div>
+            </div>
+
+            <!-- FILTER & SEARCH BAR BATCH ED -->
+            <div class="bg-white dark:bg-card border border-border rounded-xl p-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 shadow-2xs">
+                <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    <button type="button" @click="disposalFilter = 'all'" class="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors" :class="disposalFilter === 'all' ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900' : 'bg-muted text-muted-foreground hover:text-foreground'">Semua ({{ (disposalBatches || []).length }})</button>
+                    <button type="button" @click="disposalFilter = 'expired'" class="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors" :class="disposalFilter === 'expired' ? 'bg-rose-600 text-white' : 'bg-muted text-muted-foreground hover:text-foreground'">Kedaluwarsa</button>
+                    <button type="button" @click="disposalFilter = 'quarantined'" class="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors" :class="disposalFilter === 'quarantined' ? 'bg-amber-600 text-white' : 'bg-muted text-muted-foreground hover:text-foreground'">Karantina</button>
+                    <button type="button" @click="disposalFilter = 'near'" class="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors" :class="disposalFilter === 'near' ? 'bg-blue-600 text-white' : 'bg-muted text-muted-foreground hover:text-foreground'">Mendekati ED</button>
+                </div>
+                <input v-model="disposalSearch" type="text" placeholder="Cari obat, bahan, batch, atau lokasi..." class="h-8 w-full sm:w-64 px-3 rounded-lg border border-input bg-background text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" />
+            </div>
+
+            <!-- BULK SELECTION BAR -->
+            <div v-if="selectedBatchKeys.length > 0" class="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-rose-800 dark:text-rose-200">
+                    {{ selectedBatchKeys.length }} batch dipilih untuk dimusnahkan dalam 1 Berita Acara (BAP)
+                </span>
+                <div class="flex items-center gap-2">
+                    <button
+                        type="button"
+                        @click="selectedBatchKeys = []"
+                        class="h-8 px-3 rounded-lg border border-border bg-background text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                        Batal Pilih
+                    </button>
+                    <button
+                        type="button"
+                        @click="openBulkDestroyModal"
+                        class="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer shadow-2xs"
+                    >
+                        Musnahkan Terpilih (1 BAP)
+                    </button>
+                </div>
+            </div>
+
+            <!-- TABEL 1: DAFTAR BATCH ED / KARANTINA -->
+            <div class="w-full overflow-x-auto rounded-lg border border-border bg-card shadow-sm">
+                <div class="px-4 py-3 border-b border-border bg-muted/30 flex items-center justify-between">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-foreground">Daftar Batch Kedaluwarsa, Karantina &amp; Mendekati ED</h3>
+                </div>
+                <Table class="w-full min-w-[920px]">
+                    <TableHeader>
+                        <TableRow class="h-9 border-b border-border/60">
+                            <TableHead class="w-10 py-2 px-3 text-center">
+                                <input
+                                    type="checkbox"
+                                    :checked="isAllVisibleSelected"
+                                    @change="toggleSelectAllVisible"
+                                    class="rounded border-input text-rose-600 focus:ring-rose-500 w-3.5 h-3.5 cursor-pointer"
+                                    title="Pilih semua baris tampil"
+                                />
+                            </TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase">Item &amp; Golongan</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase">Lokasi</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase">Batch</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase text-center">ED / BUD</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase text-center">Sisa Stok</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase text-center">Status</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase text-right">Aksi Penanganan</TableHead>
+                        </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                        <TableRow v-if="!filteredDisposalBatches.length">
+                            <TableCell colspan="8" class="py-10 text-center text-xs text-muted-foreground">
+                                Tidak ada batch obat, bahan baku, atau racikan yang kedaluwarsa maupun mendekati batas ED.
+                            </TableCell>
+                        </TableRow>
+                        <TableRow v-for="b in paginatedDisposalBatches" :key="getBatchKey(b)" class="border-b border-border/40 hover:bg-muted/30">
+                            <TableCell class="py-2.5 px-3 text-center">
+                                <input
+                                    type="checkbox"
+                                    :value="getBatchKey(b)"
+                                    v-model="selectedBatchKeys"
+                                    class="rounded border-input text-rose-600 focus:ring-rose-500 w-3.5 h-3.5 cursor-pointer"
+                                />
+                            </TableCell>
+                            <TableCell class="py-2.5 px-3">
+                                <div class="font-semibold text-sm text-foreground">{{ b.item_name }}</div>
+                                <div class="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                                    <span>{{ b.item_code }}</span>
+                                    <template v-if="b.classification">
+                                        <span>&bull;</span>
+                                        <span class="uppercase">{{ b.classification }}</span>
+                                    </template>
+                                </div>
+                            </TableCell>
+                            <TableCell class="py-2.5 px-3 text-xs text-muted-foreground">{{ b.location_label }}</TableCell>
+                            <TableCell class="py-2.5 px-3 text-xs font-medium text-foreground tabular-nums">{{ b.batch_no }}</TableCell>
+                            <TableCell class="py-2.5 px-3 text-center text-xs tabular-nums">
+                                <div class="font-semibold" :class="b.is_expired ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'">
+                                    {{ formatDate(b.expired_date) }}
+                                </div>
+                                <div class="text-[10px] text-muted-foreground">
+                                    {{ b.days_left <= 0 ? `Lewat ${Math.abs(b.days_left)} hari` : `${b.days_left} hari lagi` }}
+                                </div>
+                            </TableCell>
+                            <TableCell class="py-2.5 px-3 text-center text-sm font-semibold tabular-nums">
+                                {{ parseFloat(b.stock_on_hand || 0).toLocaleString('id-ID') }} <span class="text-xs font-normal text-muted-foreground">{{ b.unit }}</span>
+                            </TableCell>
+                            <TableCell class="py-2.5 px-3 text-center">
+                                <span v-if="b.is_quarantined" class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">KARANTINA</span>
+                                <span v-else-if="b.is_expired" class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800">KEDALUWARSA</span>
+                                <span v-else class="px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">MENDEKATI ED</span>
+                            </TableCell>
+                            <TableCell class="py-2.5 px-3 text-right">
+                                <div class="inline-flex items-center gap-1.5 flex-wrap justify-end">
+                                    <button
+                                        v-if="b.source_type !== 'compounded_product' && !b.is_quarantined"
+                                        type="button"
+                                        @click="handleQuarantine(b, 'quarantine')"
+                                        class="h-7 px-2.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[11px] font-semibold cursor-pointer"
+                                    >
+                                        Karantina
+                                    </button>
+                                    <button
+                                        v-if="b.source_type !== 'compounded_product' && b.is_quarantined && !b.is_expired"
+                                        type="button"
+                                        @click="handleQuarantine(b, 'restore')"
+                                        class="h-7 px-2.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold cursor-pointer"
+                                    >
+                                        Pulihkan
+                                    </button>
+                                    <button
+                                        v-if="b.incoming_stock_id && b.supplier_id"
+                                        type="button"
+                                        @click="openReturnFromBatch(b)"
+                                        class="h-7 px-2.5 rounded bg-slate-100 dark:bg-muted hover:bg-slate-200 text-foreground border border-border text-[11px] font-semibold cursor-pointer"
+                                    >
+                                        Retur PBF
+                                    </button>
+                                    <button
+                                        type="button"
+                                        @click="openDestroyModal(b)"
+                                        class="h-7 px-2.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
+                                    >
+                                        Musnahkan (BAP)
+                                    </button>
+                                </div>
+                            </TableCell>
+                        </TableRow>
+                    </TableBody>
+                </Table>
+                <PaginationBar
+                    :current-page="disposalPage"
+                    :total-pages="disposalTotalPages"
+                    :total-items="filteredDisposalBatches.length"
+                    :per-page="disposalPerPage"
+                    item-label="batch"
+                    @update:page="disposalPage = $event"
+                />
+            </div>
+
+            <!-- TABEL 2: RIWAYAT BERITA ACARA PEMUSNAHAN (BAP) -->
+            <div class="w-full overflow-x-auto rounded-lg border border-border bg-card shadow-sm">
+                <div class="px-4 py-3 border-b border-border bg-muted/30 flex items-center justify-between">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-foreground">Riwayat Berita Acara Pemusnahan (BAP)</h3>
+                </div>
+                <Table class="w-full">
+                    <TableHeader>
+                        <TableRow class="h-9 border-b border-border/60">
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase whitespace-nowrap">No. BAP &amp; Tanggal</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase whitespace-nowrap">Item &amp; Batch</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase text-center whitespace-nowrap">Qty</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase whitespace-nowrap">Metode Pemusnahan</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase whitespace-nowrap">Pelaksana &amp; Saksi</TableHead>
+                            <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase text-right whitespace-nowrap">Dokumen BAP</TableHead>
+                        </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                        <TableRow v-if="!destructionLogs?.data?.length">
+                            <TableCell colspan="6" class="py-10 text-center text-xs text-muted-foreground">
+                                Belum ada riwayat Berita Acara Pemusnahan yang tercatat.
+                            </TableCell>
+                        </TableRow>
+                        <TableRow v-for="log in (destructionLogs?.data || [])" :key="log.bap_number || log.id" class="border-b border-border/40 hover:bg-muted/30">
+                            <TableCell class="py-2.5 px-3 align-middle whitespace-nowrap tabular-nums">
+                                <div class="flex items-center gap-1.5">
+                                    <span class="text-xs font-bold text-foreground">{{ log.bap_number || `BAP-${log.id}` }}</span>
+                                    <span v-if="log.items_count > 1" class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-muted text-[10px] font-semibold text-foreground">{{ log.items_count }} Item</span>
+                                </div>
+                                <div class="text-[11px] text-muted-foreground">{{ formatDate(log.created_at) }}</div>
+                            </TableCell>
+                            <TableCell class="py-2.5 px-3 align-middle">
+                                <div v-for="it in (log.items || [])" :key="it.id" class="mb-1 last:mb-0">
+                                    <div class="text-sm font-medium text-foreground leading-snug">{{ it.item_name }}</div>
+                                    <div class="text-[11px] text-muted-foreground tabular-nums">Batch: {{ it.batch_no }} &bull; ED/BUD: {{ formatDate(it.expired_date) }}</div>
+                                </div>
+                            </TableCell>
+                            <TableCell class="py-2.5 px-3 align-middle text-center text-sm font-semibold text-rose-600 dark:text-rose-400 tabular-nums whitespace-nowrap">
+                                <div v-for="it in (log.items || [])" :key="`qty-${it.id}`" class="leading-relaxed">
+                                    -{{ parseFloat(it.qty_lost || 0).toLocaleString('id-ID') }} <span class="text-xs font-normal uppercase">{{ it.unit || 'Unit' }}</span>
+                                </div>
+                            </TableCell>
+                            <TableCell class="py-2.5 px-3 align-middle text-xs text-muted-foreground max-w-[230px]">
+                                <div class="font-medium text-foreground leading-snug">{{ log.destruction_method || '-' }}</div>
+                                <div class="text-[11px] truncate" :title="log.reason">{{ log.reason }}</div>
+                            </TableCell>
+                            <TableCell class="py-2.5 px-3 align-middle text-xs whitespace-nowrap">
+                                <div class="text-foreground font-medium">{{ log.user_name || '-' }}</div>
+                                <div class="text-[11px] text-muted-foreground">Saksi: {{ log.witness_name || '-' }}</div>
+                            </TableCell>
+                            <TableCell class="py-2.5 px-3 align-middle text-right whitespace-nowrap">
+                                <a
+                                    :href="route('control.admin.returns.bap-pdf', log.id)"
+                                    target="_blank"
+                                    class="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 text-xs font-semibold transition-opacity whitespace-nowrap shrink-0 shadow-2xs"
+                                >
+                                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                                    </svg>
+                                    <span>Cetak PDF BAP</span>
+                                </a>
+                            </TableCell>
+                        </TableRow>
+                    </TableBody>
+                </Table>
+                <PaginationBar
+                    mode="server"
+                    :paginator="destructionLogs"
+                    extra-query="tab=disposal"
+                    :only="['destructionLogs', 'disposalStats']"
+                    item-label="dokumen BAP"
+                />
+            </div>
+        </div>
+        </div>
+
+    <!-- MODAL PEMUSNAHAN & BAP -->
+    <Teleport to="body">
+        <div v-if="showDestroyModal && destroyForm.items.length" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
+            <form @submit.prevent="submitDestroy" class="w-full max-w-xl bg-card rounded-lg shadow-lg border border-border overflow-hidden flex flex-col max-h-[90vh]">
+                <div class="px-6 py-4 border-b border-border bg-rose-50/50 dark:bg-rose-950/20 flex items-center justify-between">
+                    <div>
+                        <h3 class="text-base font-semibold text-foreground">Pemusnahan Obat &amp; Berita Acara (BAP)</h3>
+                        <p class="text-xs text-muted-foreground mt-0.5">{{ destroyForm.items.length }} item / batch akan dicatat dalam 1 dokumen BAP</p>
+                    </div>
+                    <button type="button" @click="showDestroyModal = false" class="p-1 text-muted-foreground hover:text-foreground rounded-md">✕</button>
+                </div>
+                <div class="p-6 space-y-4 overflow-y-auto">
+                    <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
+                        <div
+                            v-for="(it, idx) in destroyForm.items"
+                            :key="it.key"
+                            class="p-2.5 rounded-lg border border-border bg-muted/30 flex items-center justify-between gap-3"
+                        >
+                            <div class="min-w-0 flex-1">
+                                <p class="text-xs font-semibold text-foreground truncate">{{ it.item_name }}</p>
+                                <p class="text-[11px] text-muted-foreground tabular-nums">Batch: {{ it.batch_no }} &bull; Maks: {{ parseFloat(it.max_qty || 0).toLocaleString('id-ID') }} {{ it.unit }}</p>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0.01"
+                                    :max="it.max_qty"
+                                    v-model.number="it.qty_destroy"
+                                    required
+                                    class="w-24 h-8 px-2 rounded-md border border-input bg-background text-xs font-semibold text-center tabular-nums"
+                                />
+                                <span class="text-xs text-muted-foreground w-12 truncate">{{ it.unit }}</span>
+                                <button
+                                    v-if="destroyForm.items.length > 1"
+                                    type="button"
+                                    @click="removeDestroyItem(idx)"
+                                    class="p-1 text-muted-foreground hover:text-rose-600 text-xs"
+                                    title="Hapus dari daftar"
+                                >✕</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold uppercase text-foreground mb-1">Saksi Pemusnahan</label>
+                        <select v-model="destroyForm.witness_name" required class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm">
+                            <option value="Apoteker Kinanthi">Apoteker Kinanthi (Apt. Ika Kantiningtyas, S.Farm, CIPC)</option>
+                            <option value="Kasir Kinanthi">Kasir Kinanthi</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase text-foreground mb-1">Metode Pemusnahan</label>
+                        <select v-model="destroyForm.destruction_method" required class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm">
+                            <option value="Dibakar di Insinerator / Pihak Ketiga Berizin">Dibakar di Insinerator / Pihak Ketiga Berizin</option>
+                            <option value="Dihancurkan & Ditanam sesuai SOP Limbah B3">Dihancurkan &amp; Ditanam sesuai SOP Limbah B3</option>
+                            <option value="Diencerkan & Dibuang sesuai Pengolahan Limbah Cair">Diencerkan &amp; Dibuang sesuai Pengolahan Limbah Cair</option>
+                            <option value="Dikeluarkan dari Kemasan & Dihancurkan">Dikeluarkan dari Kemasan &amp; Dihancurkan</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase text-foreground mb-1">Alasan Pemusnahan</label>
+                        <input type="text" v-model="destroyForm.reason" required class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm" />
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase text-foreground mb-1">Catatan Tambahan (Opsional)</label>
+                        <textarea v-model="destroyForm.notes" rows="2" class="w-full p-2.5 rounded-md border border-input bg-background text-xs"></textarea>
+                    </div>
+                </div>
+                <div class="px-6 py-4 border-t border-border flex justify-end gap-2 bg-card">
+                    <button type="button" @click="showDestroyModal = false" class="h-9 px-4 rounded-md bg-secondary text-secondary-foreground text-sm font-medium">Batal</button>
+                    <button type="submit" :disabled="destroyForm.processing" class="h-9 px-4 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-sm font-medium">
+                        {{ destroyForm.processing ? 'Memproses...' : `Musnahkan (${destroyForm.items.length} Item) & Buat BAP` }}
+                    </button>
+                </div>
+            </form>
+        </div>
+    </Teleport>
 
     <!-- MODAL BUAT RETUR -->
     <Teleport to="body">

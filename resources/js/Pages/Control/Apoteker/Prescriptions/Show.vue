@@ -2,6 +2,16 @@
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/Components/ui/alert-dialog';
 
 defineOptions({ layout: ControlLayout });
 
@@ -31,18 +41,43 @@ const hasControlledMedicine = computed(() => {
     ) ?? false;
 });
 
+const confirmDialog = ref({
+    open: false,
+    title: '',
+    description: '',
+    actionLabel: 'Lanjutkan',
+    onConfirm: null,
+});
+
+const openConfirmDialog = (title, description, actionLabel, onConfirm) => {
+    confirmDialog.value = { open: true, title, description, actionLabel, onConfirm };
+};
+
+const executeConfirmDialog = () => {
+    const fn = confirmDialog.value.onConfirm;
+    confirmDialog.value.open = false;
+    if (typeof fn === 'function') fn();
+};
+
 const updateStatus = (newStatus) => {
     if (newStatus === 'siap_ambil' && !allItemsDone.value) return;
-    
-    if (confirm(`Ubah status resep menjadi ${newStatus.replace(/_/g, ' ')}?`)) {
-        router.patch(route('control.apoteker.prescriptions.updateStatus', props.prescription.id), { status: newStatus }, { preserveScroll: true });
-    }
+
+    const labelStatus = newStatus.replace(/_/g, ' ');
+    openConfirmDialog(
+        'Konfirmasi Status Resep',
+        `Ubah status resep ini menjadi "${labelStatus}"?`,
+        'Ya, Ubah Status',
+        () => router.patch(route('control.apoteker.prescriptions.updateStatus', props.prescription.id), { status: newStatus }, { preserveScroll: true })
+    );
 };
 
 const startCompounding = (itemId) => {
-    if (confirm('Mulai kerjakan racikan untuk item ini?')) {
-        router.post(route('control.apoteker.prescriptions.items.start-compounding', itemId), {}, { preserveScroll: true });
-    }
+    openConfirmDialog(
+        'Kerjakan Racikan Resep?',
+        'Mulai kerjakan racikan untuk item ini? Anda akan diarahkan ke formulir Racikan Aktif.',
+        'Ya, Mulai Meracik',
+        () => router.post(route('control.apoteker.prescriptions.items.start-compounding', itemId), {}, { preserveScroll: true })
+    );
 };
 
 const completeItem = (itemId) => {
@@ -470,5 +505,20 @@ const submitCounseling = () => {
                 </form>
             </div>
         </div>
+
+        <AlertDialog v-model:open="confirmDialog.open">
+            <AlertDialogContent class="sm:max-w-[420px] rounded-xl">
+                <AlertDialogHeader>
+                    <AlertDialogTitle>{{ confirmDialog.title }}</AlertDialogTitle>
+                    <AlertDialogDescription>{{ confirmDialog.description }}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter class="gap-2 sm:gap-0">
+                    <AlertDialogCancel class="rounded-lg">Batal</AlertDialogCancel>
+                    <AlertDialogAction class="bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg" @click="executeConfirmDialog">
+                        {{ confirmDialog.actionLabel }}
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
     </div>
 </template>

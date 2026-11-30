@@ -3,6 +3,16 @@ import ControlLayout from '@/Layouts/ControlLayout.vue';
 import { Head, Link, useForm, router } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/Components/ui/table';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/Components/ui/alert-dialog';
 
 defineOptions({ layout: ControlLayout });
 
@@ -86,10 +96,19 @@ function submit() {
     }
 }
 
+const isDeleteDialogOpen = ref(false);
+const deleteTarget = ref(null);
+
 function destroy(supplier) {
-    if (confirm(`Hapus supplier "${supplier.nama_pbf}"?`)) {
-        router.delete(route('control.admin.suppliers.destroy', supplier.id), { preserveScroll: true });
-    }
+    deleteTarget.value = supplier;
+    isDeleteDialogOpen.value = true;
+}
+
+function confirmDestroy() {
+    const supplier = deleteTarget.value;
+    isDeleteDialogOpen.value = false;
+    if (!supplier) return;
+    router.delete(route('control.admin.suppliers.destroy', supplier.id), { preserveScroll: true });
 }
 </script>
 
@@ -409,6 +428,23 @@ function destroy(supplier) {
                 </div>
             </Transition>
         </Teleport>
+
+        <AlertDialog v-model:open="isDeleteDialogOpen">
+            <AlertDialogContent class="sm:max-w-[420px] rounded-xl">
+                <AlertDialogHeader>
+                    <AlertDialogTitle>Hapus Supplier PBF?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                        Hapus data supplier "{{ deleteTarget?.nama_pbf }}"?
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter class="gap-2 sm:gap-0">
+                    <AlertDialogCancel class="rounded-lg">Batal</AlertDialogCancel>
+                    <AlertDialogAction class="bg-destructive hover:bg-destructive/90 text-white rounded-lg" @click="confirmDestroy">
+                        Ya, Hapus
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
 </template>
 
 <style scoped>

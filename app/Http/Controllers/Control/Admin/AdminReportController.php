@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Control\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Control\CompoundedProduct;
 use App\Models\Control\IncomingStock;
+use App\Models\Control\InventoryLoss;
 use App\Models\Control\Medicine;
 use App\Models\Control\ReturnForm;
 use App\Models\Control\StockMutation;
@@ -12,6 +13,7 @@ use App\Models\Control\Supplier;
 use App\Models\Control\WarehouseInventory;
 use App\Models\Sale;
 use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -279,7 +281,7 @@ class AdminReportController extends Controller
         $startDate = $request->query('start_date', Carbon::today()->startOfMonth()->format('Y-m-d'));
         $endDate = $request->query('end_date', Carbon::today()->format('Y-m-d'));
         $page = max(1, (int) $request->query('page', 1));
-        $perPage = 20;
+        $perPage = 15;
 
         // Query ONLY items that were actually sold (quantity > 0) with paid status on date range
         $medSoldQuery = DB::table('sale_items')
@@ -397,7 +399,7 @@ class AdminReportController extends Controller
                 'saleItems:id,sale_id,item_type,item_name,quantity,unit,unit_price,subtotal',
             ])
             ->orderBy('created_at', 'desc')
-            ->paginate(25)
+            ->paginate(15)
             ->withQueryString();
 
         $sales->getCollection()->transform(function ($sale) {
@@ -444,11 +446,6 @@ class AdminReportController extends Controller
      */
     public function stockCard(Request $request)
     {
-        $startDate = $request->query('start_date', now()->startOfMonth()->format('Y-m-d'));
-        $endDate = $request->query('end_date', now()->format('Y-m-d'));
-        $medicineId = $request->query('medicine_id');
-        $location = $request->query('location', 'all');
-
         // 1. Lightweight Medicine list (Cached 24 jam via closure - Zero lag on initial & partial load)
         $getMedicines = fn () => Cache::remember('medicines_stock_card_dropdown', 86400, fn() => Medicine::query()
             ->select(['id', 'nama_obat', 'kode_obat', 'satuan_stok'])
@@ -469,6 +466,64 @@ class AdminReportController extends Controller
             return $locations;
         });
 
+        $data = $this->buildStockCardData($request);
+
+        return Inertia::render('Control/Admin/StockCard', [
+            'medicines' => $getMedicines,
+            'locations' => $getLocations,
+            'selectedMedicine' => $data['selectedMedicine'],
+            'summary' => $data['summary'],
+            'rows' => $data['rows'],
+            'filters' => [
+                'medicine_id' => $data['medicineId'] ? (int) $data['medicineId'] : null,
+                'location' => $data['location'],
+                'start_date' => $data['startDate'],
+                'end_date' => $data['endDate'],
+            ]
+        ]);
+    }
+
+    public function exportStockCardPdf(Request $request)
+    {
+        $data = $this->buildStockCardData($request);
+        if (!$data['selectedMedicine']) {
+            return redirect()->back()->with('error', 'Pilih obat terlebih dahulu sebelum mencetak Kartu Stok.');
+        }
+
+        $pdf = Pdf::loadView('exports.stock-card-pdf', [
+            'selectedMedicine' => $data['selectedMedicine'],
+            'summary' => $data['summary'],
+            'rows' => $data['rows'],
+            'locationName' => $data['locationName'],
+            'startDate' => $data['startDate'],
+            'endDate' => $data['endDate'],
+            'logoKinanthi' => $this->getLogoBase64('logo'),
+            'logoKemenkes' => $this->getLogoBase64('kemenkes'),
+            'printedBy' => auth()->user()?->name ?? 'Administrator Apotek',
+            'printedAt' => Carbon::now('Asia/Jakarta')->format('d/m/Y H:i:s') . ' WIB',
+            'dateNow' => Carbon::now('Asia/Jakarta')->locale('id')->translatedFormat('d F Y'),
+        ])->setPaper('a4', 'landscape');
+
+        $safeCode = preg_replace('/[^A-Za-z0-9_-]/', '-', $data['selectedMedicine']->kode_obat ?: (string) $data['selectedMedicine']->id);
+        return $pdf->stream("kartu-stok-{$safeCode}-{$data['startDate']}-{$data['endDate']}.pdf");
+    }
+
+    private function buildStockCardData(Request $request): array
+    {
+        $startDate = $request->query('start_date', now()->startOfMonth()->format('Y-m-d'));
+        $endDate = $request->query('end_date', now()->format('Y-m-d'));
+        $medicineId = $request->query('medicine_id');
+        $location = $request->query('location', 'all');
+
+        $locationName = 'Semua Unit (Konsolidasi Apotek)';
+        if ($location === 'gudang') {
+            $locationName = 'Gudang Utama';
+        } elseif (str_starts_with($location, 'kasir_')) {
+            $kasirId = (int) str_replace('kasir_', '', $location);
+            $kasirName = User::where('id', $kasirId)->value('name');
+            $locationName = 'Kasir - ' . ($kasirName ?: 'Kasir #' . $kasirId);
+        }
+
         $selectedMedicine = null;
         $summary = [
             'stok_awal' => 0,
@@ -479,7 +534,6 @@ class AdminReportController extends Controller
         ];
         $rows = [];
 
-        // 3. Process only if a medicine is explicitly selected (Zero lag on initial load)
         if (!empty($medicineId)) {
             $selectedMedicine = Medicine::select([
                 'id', 'nama_obat', 'kode_obat', 'satuan_stok', 'satuan_besar', 'rasio_konversi', 'classification', 'kategori'
@@ -492,7 +546,6 @@ class AdminReportController extends Controller
                 $startDateTime = "{$startDate} 00:00:00";
                 $endDateTime = "{$endDate} 23:59:59";
 
-                // Base scope for mutations of this medicine
                 $buildScopedQuery = function () use ($medicineId, $location) {
                     $q = StockMutation::query()
                         ->where(function ($sub) use ($medicineId) {
@@ -513,7 +566,6 @@ class AdminReportController extends Controller
                     return $q;
                 };
 
-                // Fast SQL Aggregates for Prior Mutations (Stok Awal)
                 $inTypes = ['Masuk', 'Penyesuaian Masuk', 'Distribusi Masuk', 'in'];
                 $outTypes = ['Keluar', 'Penjualan', 'Penyesuaian Keluar', 'Retur', 'Distribusi Keluar', 'Pemusnahan', 'out', 'destruction', 'sale'];
 
@@ -531,13 +583,13 @@ class AdminReportController extends Controller
                         $q->whereIn('type', $outTypes)
                           ->orWhere('reference_type', 'like', '%Sale%')
                           ->orWhere('reference_type', 'like', '%ReturnForm%')
+                          ->orWhere('reference_type', 'like', '%InventoryLoss%')
                           ->orWhere('reference_type', 'like', '%CompoundingSubmission%');
                     })
                     ->sum('quantity');
 
                 $stokAwal = $priorIn - $priorOut;
 
-                // Physical check fallback if no prior mutations exist in database
                 if ($priorIn == 0 && $priorOut == 0) {
                     $currentStockQuery = WarehouseInventory::where('medicine_id', $medicineId)
                         ->where('status', 'active')
@@ -560,7 +612,6 @@ class AdminReportController extends Controller
                     $stokAwal = max(0, $currentPhysical - $netSinceStart);
                 }
 
-                // Query mutations in the active date range
                 $mutations = $buildScopedQuery()
                     ->whereBetween('created_at', [$startDateTime, $endDateTime])
                     ->with([
@@ -571,24 +622,26 @@ class AdminReportController extends Controller
                     ->orderBy('id', 'asc')
                     ->get();
 
-                // Batch resolve references to eliminate N+1 queries
                 $saleIds = [];
                 $returnIds = [];
+                $lossIds = [];
                 foreach ($mutations as $m) {
                     if ($m->reference_id && str_contains($m->reference_type ?? '', 'Sale')) {
                         $saleIds[] = $m->reference_id;
                     } elseif ($m->reference_id && str_contains($m->reference_type ?? '', 'ReturnForm')) {
                         $returnIds[] = $m->reference_id;
+                    } elseif ($m->reference_id && str_contains($m->reference_type ?? '', 'InventoryLoss')) {
+                        $lossIds[] = $m->reference_id;
                     }
                 }
                 $saleNumbers = !empty($saleIds) ? Sale::whereIn('id', array_unique($saleIds))->pluck('sale_number', 'id')->toArray() : [];
                 $returnNumbers = !empty($returnIds) ? ReturnForm::whereIn('id', array_unique($returnIds))->pluck('id', 'id')->toArray() : [];
+                $lossNumbers = !empty($lossIds) ? InventoryLoss::whereIn('id', array_unique($lossIds))->pluck('bap_number', 'id')->toArray() : [];
 
                 $runningBalance = $stokAwal;
                 $totalMasuk = 0;
                 $totalKeluar = 0;
 
-                // 1. Baris Stok Awal (persis foto Nuta Cloud)
                 $rows[] = [
                     'id' => 'stok-awal',
                     'tanggal' => Carbon::parse($startDateTime)->format('Y-m-d, 00:00'),
@@ -603,7 +656,7 @@ class AdminReportController extends Controller
 
                 foreach ($mutations as $m) {
                     $isMasuk = in_array($m->type, $inTypes) || str_contains($m->reference_type ?? '', 'IncomingStock');
-                    $isKeluar = in_array($m->type, $outTypes) || str_contains($m->reference_type ?? '', 'Sale') || str_contains($m->reference_type ?? '', 'ReturnForm') || str_contains($m->reference_type ?? '', 'CompoundingSubmission');
+                    $isKeluar = in_array($m->type, $outTypes) || str_contains($m->reference_type ?? '', 'Sale') || str_contains($m->reference_type ?? '', 'ReturnForm') || str_contains($m->reference_type ?? '', 'InventoryLoss') || str_contains($m->reference_type ?? '', 'CompoundingSubmission');
 
                     $qty = (float) $m->quantity;
                     $masukQty = $isMasuk ? $qty : 0;
@@ -613,21 +666,22 @@ class AdminReportController extends Controller
                     $totalKeluar += $keluarQty;
                     $runningBalance += ($masukQty - $keluarQty);
 
-                    // Nama Transaksi
                     $namaTransaksi = match (true) {
-                        str_contains($m->reference_type ?? '', 'IncomingStock') || $m->type === 'Masuk' => 'Faktur Pembelian',
-                        str_contains($m->reference_type ?? '', 'Sale') || in_array($m->type, ['Penjualan', 'Keluar']) => 'Penjualan Kasir',
+                        str_contains($m->reference_type ?? '', 'InventoryLoss') || in_array(strtolower((string) $m->type), ['pemusnahan', 'destruction'], true) => 'Pemusnahan (BAP)',
+                        str_contains($m->reference_type ?? '', 'CompoundingSubmission') || $m->type === 'Racik' || str_contains($m->note ?? '', 'Racikan') => 'Resep Racikan',
                         str_contains($m->reference_type ?? '', 'ReturnForm') || $m->type === 'Retur' => 'Retur Supplier',
-                        str_contains($m->reference_type ?? '', 'CompoundingSubmission') || $m->type === 'Racik' => 'Resep Racikan',
+                        str_contains($m->reference_type ?? '', 'IncomingStock') || $m->type === 'Masuk' => 'Faktur Pembelian',
                         str_contains(strtolower($m->type), 'opname') => 'Penyesuaian Opname',
                         str_contains(strtolower($m->type), 'distribusi') => 'Distribusi Stok',
+                        str_contains($m->reference_type ?? '', 'Sale') || in_array($m->type, ['Penjualan', 'Keluar']) => 'Penjualan Kasir',
                         default => $m->type ?: 'Mutasi Stok',
                     };
 
-                    // Nomor Dokumen
                     $nomorDokumen = '-';
-                    if (!empty($m->inventory?->incomingStock?->faktur_no)) {
+                    if (!empty($m->inventory?->incomingStock?->faktur_no) && str_contains($m->reference_type ?? '', 'IncomingStock')) {
                         $nomorDokumen = $m->inventory->incomingStock->faktur_no;
+                    } elseif ($m->reference_id && isset($lossNumbers[$m->reference_id])) {
+                        $nomorDokumen = $lossNumbers[$m->reference_id] ?: ('BAP-' . str_pad($m->reference_id, 4, '0', STR_PAD_LEFT));
                     } elseif ($m->reference_id && isset($saleNumbers[$m->reference_id])) {
                         $nomorDokumen = $saleNumbers[$m->reference_id];
                     } elseif ($m->reference_id && isset($returnNumbers[$m->reference_id])) {
@@ -636,11 +690,12 @@ class AdminReportController extends Controller
                         $nomorDokumen = 'OPN-' . str_pad($m->reference_id, 4, '0', STR_PAD_LEFT);
                     } elseif ($m->reference_id && str_contains($m->reference_type ?? '', 'CompoundingSubmission')) {
                         $nomorDokumen = 'RCK-' . str_pad($m->reference_id, 4, '0', STR_PAD_LEFT);
-                    } elseif (!empty($m->note) && preg_match('/(INV-[\w-]+|FAK-[\w-]+)/', $m->note, $matches)) {
+                    } elseif (!empty($m->note) && preg_match('/(INV-[\w-]+|FAK-[\w-]+|BAP-[\w-]+|RCK-[\w-]+)/', $m->note, $matches)) {
                         $nomorDokumen = $matches[1];
+                    } elseif (!empty($m->inventory?->incomingStock?->faktur_no) && $isMasuk) {
+                        $nomorDokumen = $m->inventory->incomingStock->faktur_no;
                     }
 
-                    // Keterangan
                     $keteranganParts = [];
                     if (!empty($m->inventory?->batch_no)) {
                         $keteranganParts[] = 'Batch: ' . $m->inventory->batch_no;
@@ -666,7 +721,6 @@ class AdminReportController extends Controller
                     ];
                 }
 
-                // 2. Baris Stok Akhir (persis foto Nuta Cloud)
                 $rows[] = [
                     'id' => 'stok-akhir',
                     'tanggal' => Carbon::parse($endDateTime)->format('Y-m-d, 23:59'),
@@ -686,19 +740,32 @@ class AdminReportController extends Controller
             }
         }
 
-        return Inertia::render('Control/Admin/StockCard', [
-            'medicines' => $getMedicines,
-            'locations' => $getLocations,
+        return [
+            'startDate' => $startDate,
+            'endDate' => $endDate,
+            'medicineId' => $medicineId,
+            'location' => $location,
+            'locationName' => $locationName,
             'selectedMedicine' => $selectedMedicine,
             'summary' => $summary,
             'rows' => $rows,
-            'filters' => [
-                'medicine_id' => $medicineId ? (int) $medicineId : null,
-                'location' => $location,
-                'start_date' => $startDate,
-                'end_date' => $endDate,
-            ]
-        ]);
+        ];
+    }
+
+    private function getLogoBase64(string $type): ?string
+    {
+        $candidates = $type === 'kemenkes'
+            ? [public_path('images/kemenkes-clean.webp'), public_path('images/kemenkes.webp')]
+            : [public_path('images/logo-clean.webp'), public_path('images/logo.webp')];
+
+        foreach ($candidates as $path) {
+            if (file_exists($path)) {
+                $ext = pathinfo($path, PATHINFO_EXTENSION);
+                return 'data:image/' . $ext . ';base64,' . base64_encode(file_get_contents($path));
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -798,7 +865,7 @@ class AdminReportController extends Controller
         }
 
         $medicines = $query->orderBy('medicines.nama_obat', 'asc')
-            ->paginate(20)
+            ->paginate(15)
             ->withQueryString();
 
         return Inertia::render('Control/Admin/StockAvailability', [
@@ -879,7 +946,7 @@ class AdminReportController extends Controller
 
             $purchases = $itemQuery->orderBy('tanggal_faktur', 'desc')
                 ->orderBy('id', 'desc')
-                ->paginate(20)
+                ->paginate(15)
                 ->withQueryString();
         } else {
             // Mode 'faktur' (Rekapitulasi per Dokumen Nota Pembelian PBF)
@@ -928,7 +995,7 @@ class AdminReportController extends Controller
             )->orderBy('incoming_stocks.tanggal_faktur', 'desc')
              ->orderBy('incoming_stocks.faktur_no', 'desc');
 
-            $purchases = $fakturAgg->paginate(20)->withQueryString();
+            $purchases = $fakturAgg->paginate(15)->withQueryString();
         }
 
         return Inertia::render('Control/Admin/PurchasesReport', [

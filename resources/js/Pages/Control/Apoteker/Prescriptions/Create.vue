@@ -2,6 +2,7 @@
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
+import { toast } from '@/Components/ui/toast';
 import axios from 'axios';
 
 defineOptions({ layout: ControlLayout });
@@ -390,7 +391,9 @@ const removeItem = (index) => {
 
 const submit = () => {
     if (hasControlledMedicine.value && !form.verified_hardcopy) {
-        alert('Resep memuat obat Narkotika/Psikotropika. Anda wajib mencentang konfirmasi verifikasi fisik lembar resep asli dokter sesuai Permenkes No. 73/2016.');
+        toast.warning('Verifikasi Resep Wajib', {
+            description: 'Resep memuat obat Narkotika/Psikotropika. Anda wajib mencentang konfirmasi verifikasi fisik lembar resep asli dokter sesuai Permenkes No. 73/2016.',
+        });
         return;
     }
     form.post(route('control.apoteker.prescriptions.store'), {
@@ -412,7 +415,9 @@ const savePatient = async () => {
         isPatientDropdownOpen.value = false;
         patientForm.reset();
     } catch (err) {
-        alert('Gagal menyimpan pasien. Cek kembali form Anda.');
+        toast.error('Gagal Menyimpan Pasien', {
+            description: 'Cek kembali data nama atau nomor telepon pasien.',
+        });
     }
 };
 </script>

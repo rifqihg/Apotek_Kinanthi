@@ -76,7 +76,7 @@ class AdminCategoryController extends Controller
         }
 
         $categories = $query->orderBy('name', 'asc')
-            ->paginate(20)
+            ->paginate(15)
             ->withQueryString();
 
         return Inertia::render('Control/Admin/Categories', [
@@ -115,6 +115,13 @@ class AdminCategoryController extends Controller
         );
 
         Cache::forget('categories_dropdown_list');
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'category' => $category->only(['id', 'name', 'type']),
+                'message' => "Kategori '{$category->name}' berhasil ditambahkan.",
+            ], 201);
+        }
 
         return redirect()->back()->with('success', "Kategori '{$category->name}' berhasil ditambahkan.");
     }

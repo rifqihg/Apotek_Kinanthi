@@ -80,7 +80,7 @@ const adminNav = [
         items: [
             { name: 'Katalog Produk', href: 'control.admin.inventory.distribution', component: 'Control/Admin/Distribution', icon: 'M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4' },
             { name: 'Faktur Masuk', href: 'control.admin.incoming-stocks', component: 'Control/Admin/IncomingStocks', icon: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z' },
-            { name: 'Retur Obat', href: 'control.admin.returns.index', component: 'Control/Admin/Returns', icon: 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6' },
+            { name: 'Retur & Pemusnahan', href: 'control.admin.returns.index', component: 'Control/Admin/Returns', icon: 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6' },
             { name: 'Stock Opname', href: 'control.admin.stock-opname.index', component: 'Control/Admin/StockOpname', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
         ]
     },
@@ -317,7 +317,7 @@ watch(() => page.props.flash?.info, (newVal) => {
                                 v-if="!item.children"
                                 :href="safeRoute(item.href)"
                                 :prefetch="item.href === 'control.admin.pricing.index' ? ['mount', 'hover'] : 'hover'"
-                                cache-for="1m"
+                                cache-for="15s"
                                 class="flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm font-medium transition-colors group relative"
                                 :class="isRouteActive(item)
                                     ? 'bg-[#1E293B] text-white font-semibold'
@@ -355,7 +355,7 @@ watch(() => page.props.flash?.info, (newVal) => {
                                         :key="child.name"
                                         :href="safeRoute(child.href)"
                                         prefetch="hover"
-                                        cache-for="1m"
+                                        cache-for="15s"
                                         class="flex items-center gap-2 px-2 py-1.5 rounded-md text-sm transition-colors"
                                         :class="isRouteActive(child)
                                             ? 'bg-[#1E293B] text-white font-semibold'
@@ -472,7 +472,7 @@ watch(() => page.props.flash?.info, (newVal) => {
                                     v-if="!item.children"
                                     :href="safeRoute(item.href)"
                                     :prefetch="item.href === 'control.admin.pricing.index' ? ['mount', 'hover'] : 'hover'"
-                                    cache-for="1m"
+                                    cache-for="15s"
                                     @click="isMobileSidebarOpen = false"
                                     class="flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm font-medium transition-colors"
                                     :class="isRouteActive(item)
@@ -507,7 +507,7 @@ watch(() => page.props.flash?.info, (newVal) => {
                                             :key="child.name"
                                             :href="safeRoute(child.href)"
                                             prefetch="hover"
-                                            cache-for="1m"
+                                            cache-for="15s"
                                             @click="isMobileSidebarOpen = false"
                                             class="flex items-center gap-2 px-2 py-1.5 rounded-md text-sm transition-colors"
                                             :class="isRouteActive(child)

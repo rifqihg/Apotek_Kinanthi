@@ -35,8 +35,8 @@ class RawMaterialStockObserver
             return;
         }
 
-        // 2. Handle normal quantity changes for already active stock
-        if ($stock->status === 'active' && $stock->isDirty('stock_on_hand')) {
+        // 2. Handle normal quantity changes for active stock or destruction write-off
+        if (($stock->status === 'active' || ($stock->mutationContext['type'] ?? null) === 'destruction') && $stock->isDirty('stock_on_hand')) {
             $diff = (float) ($stock->stock_on_hand ?? 0) - (float) ($stock->getOriginal('stock_on_hand') ?? 0);
             if ($diff != 0) {
                 $this->logMutation($stock, abs($diff), $diff > 0 ? 'Masuk' : 'Keluar');

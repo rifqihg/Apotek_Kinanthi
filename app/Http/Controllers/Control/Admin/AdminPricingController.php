@@ -22,6 +22,8 @@ class AdminPricingController extends Controller
     {
         $compoundedProducts = CompoundedProduct::select(['id', 'compounding_submission_id', 'nama_produk', 'batch_no', 'qty_hasil', 'hpp_per_unit', 'pricing_status', 'harga_jual', 'satuan'])
             ->with(['submission' => fn($q) => $q->select(['id', 'target_quantity', 'total_hpp_racikan', 'total_hpp_bahan', 'biaya_tuslah', 'jasa_racik', 'biaya_kemasan', 'harga_jual_racikan'])])
+            ->where('status', '!=', 'destroyed')
+            ->where(fn($q) => $q->whereNull('bud_date')->orWhereDate('bud_date', '>', today()))
             ->latest()
             ->limit(100)
             ->get()
@@ -138,12 +140,30 @@ class AdminPricingController extends Controller
                     }
 
                     // Fix for 2-layer disguise (where mid_unit is identical to base_unit with ratio 1)
-                    if (strtolower($med->satuan_menengah) === strtolower($med->satuan_stok) && $med->small_to_mid_ratio == 1) {
+                    if ($med->satuan_menengah && strtolower((string) $med->satuan_menengah) === strtolower((string) $med->satuan_stok) && $med->small_to_mid_ratio == 1) {
                         $med->satuan_menengah = null;
                         $med->small_to_mid_ratio = $med->mid_to_big_ratio; // Conversion from Besar directly to Kecil(Base)
                         $med->mid_to_big_ratio = null;
                     }
                 }
+
+                // Normalisasi kemasan tunggal (1 lapis): jika tidak ada satuan menengah, satuan_besar sama dengan satuan_stok, dan rasio <= 1
+                $effectiveFactor = $latestStock
+                    ? (int) ($latestStock->unit_conversion_factor ?: 1)
+                    : (int) ($med->rasio_konversi ?: 1);
+
+                if (
+                    !$med->satuan_menengah
+                    && $med->satuan_besar
+                    && strtolower((string) $med->satuan_besar) === strtolower((string) $med->satuan_stok)
+                    && $effectiveFactor <= 1
+                ) {
+                    $med->satuan_besar = null;
+                    $med->mid_to_big_ratio = null;
+                    $med->small_to_mid_ratio = null;
+                    $hppBesar = 0;
+                }
+
                 $med->base_unit = $med->satuan_stok;
                 $med->hpp_kecil = $hppKecil;
                 $med->hpp_menengah = $hppMenengah;

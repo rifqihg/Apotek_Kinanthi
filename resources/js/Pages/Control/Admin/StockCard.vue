@@ -160,6 +160,9 @@ const getTransactionBadge = (nama) => {
     if (lower.includes('retur')) {
         return 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400 border-amber-200/60 dark:border-amber-800/40';
     }
+    if (lower.includes('pemusnahan') || lower.includes('bap')) {
+        return 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 border-rose-200/60 dark:border-rose-800/40';
+    }
     if (lower.includes('racik')) {
         return 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-400 border-purple-200/60 dark:border-purple-800/40';
     }
@@ -172,13 +175,15 @@ const getTransactionBadge = (nama) => {
     return 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-200 dark:border-slate-700';
 };
 
-const printStockCard = () => {
-    isPrinting.value = true;
-    setTimeout(() => {
-        window.print();
-        isPrinting.value = false;
-    }, 100);
-};
+const exportPdfUrl = computed(() => {
+    if (!selectedMedicineId.value) return '#';
+    return route('control.admin.reports.stock-card.export-pdf', {
+        medicine_id: selectedMedicineId.value,
+        location: selectedLocation.value,
+        start_date: startDate.value,
+        end_date: endDate.value,
+    });
+});
 </script>
 
 <template>
@@ -295,36 +300,22 @@ const printStockCard = () => {
                         </div>
                     </div>
 
-                    <!-- Sisi Kanan: Tombol Cetak Kartu Stok -->
+                    <!-- Sisi Kanan: Tombol Export PDF Kartu Stok -->
                     <div class="flex items-center gap-2 shrink-0 self-end">
-                        <Button 
-                            v-if="rows.length > 0 && selectedMedicine" 
-                            type="button" 
-                            variant="outline" 
-                            size="sm" 
-                            @click="printStockCard"
-                            class="h-9 gap-1.5 text-xs font-normal border-border hover:bg-muted cursor-pointer"
+                        <a
+                            v-if="rows.length > 0 && selectedMedicine"
+                            :href="exportPdfUrl"
+                            target="_blank"
+                            class="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-semibold rounded-md border border-border bg-background hover:bg-muted text-foreground transition-colors whitespace-nowrap"
                         >
-                            <svg class="w-3.5 h-3.5 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <svg class="w-3.5 h-3.5 text-rose-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
                             </svg>
-                            <span>Cetak Kartu Stok</span>
-                        </Button>
+                            <span>Cetak Kartu Stok (PDF)</span>
+                        </a>
                     </div>
                 </div>
             </form>
-        </div>
-
-        <!-- ═══ HEADER CETAK (KHUSUS MODE PRINT) ═══ -->
-        <div class="hidden print:block mb-4 border-b border-slate-300 pb-2">
-            <h2 class="text-xl font-bold tracking-tight text-black">APOTEK KINANTHI</h2>
-            <h3 class="text-sm font-semibold uppercase tracking-wider text-slate-700">Laporan Kartu Stok Obat</h3>
-            <div class="mt-2 text-xs grid grid-cols-2 gap-2 text-slate-600">
-                <p><strong>Item:</strong> {{ selectedMedicine?.nama_obat || '-' }}</p>
-                <p><strong>Periode:</strong> {{ startDate }} s/d {{ endDate }}</p>
-                <p><strong>Satuan:</strong> {{ summary.satuan }}</p>
-                <p><strong>Lokasi:</strong> {{ locations.find(l => l.id === selectedLocation)?.name || 'Semua' }}</p>
-            </div>
         </div>
 
         <!-- ═══ LAYER 2: KPI SUMMARY METRIC CARDS ═══ -->

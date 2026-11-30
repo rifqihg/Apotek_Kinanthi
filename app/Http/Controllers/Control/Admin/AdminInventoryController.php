@@ -4,12 +4,19 @@ namespace App\Http\Controllers\Control\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Control\AuditTrail;
+use App\Models\Control\CompoundedProduct;
 use App\Models\Control\IncomingStock;
+use App\Models\Control\InventoryLoss;
 use App\Models\Control\Medicine;
+use App\Models\Control\RawMaterialStock;
 use App\Models\Control\ReturnForm;
+use App\Models\Control\Setting;
+use App\Models\Control\StockLog;
 use App\Models\Control\Supplier;
 use App\Models\Control\WarehouseInventory;
 use App\Models\User;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -71,7 +78,7 @@ class AdminInventoryController extends Controller
         }
 
         $returns = $query->latest()
-            ->paginate(50)
+            ->paginate(15)
             ->withQueryString();
 
         // 1 Single lightweight aggregate query instead of 5 separate full scans
@@ -98,7 +105,12 @@ class AdminInventoryController extends Controller
             'unique_suppliers' => (int) ($statsRow->unique_suppliers ?? 0),
         ];
 
+        $activeTab = in_array($request->query('tab'), ['returns', 'disposal'], true)
+            ? $request->query('tab')
+            : 'returns';
+
         return Inertia::render('Control/Admin/Returns', [
+            'activeTab' => $activeTab,
             'returns' => $returns,
             'stats' => $stats,
             'suppliers' => fn () => Supplier::select(['id', 'nama_pbf'])->orderBy('nama_pbf')->get(),
@@ -115,6 +127,9 @@ class AdminInventoryController extends Controller
                 ->whereIn('status_gate', ['pending_admin_verify', 'pending_admin_final', 'active'])
                 ->orderBy('created_at', 'desc')
                 ->get(),
+            'disposalStats' => fn () => $this->getDisposalStats(),
+            'disposalBatches' => fn () => $this->getDisposalBatches(),
+            'destructionLogs' => fn () => $this->getGroupedDestructionLogs(),
             'filters' => [
                 'search' => $search ?? '',
                 'date' => $date ?? '',
@@ -122,6 +137,536 @@ class AdminInventoryController extends Controller
                 'supplier_id' => $supplierId ?? '',
             ],
         ]);
+    }
+
+    private function getDisposalStats(): array
+    {
+        $todayDate = today()->toDateString();
+        $horizonDate = today()->addDays(90)->toDateString();
+
+        $wi = DB::table('warehouse_inventories')
+            ->where('stock_on_hand', '>', 0)
+            ->selectRaw("
+                COUNT(CASE WHEN status = 'active' AND is_frozen = 0 AND expired_date IS NOT NULL AND DATE(expired_date) <= ? THEN 1 END) as expired_count,
+                COUNT(CASE WHEN status = 'active' AND is_frozen = 0 AND expired_date IS NOT NULL AND DATE(expired_date) > ? AND DATE(expired_date) <= ? THEN 1 END) as near_count,
+                COUNT(CASE WHEN status = 'pending_destruction' THEN 1 END) as quarantined_count
+            ", [$todayDate, $todayDate, $horizonDate])
+            ->first();
+
+        $rm = DB::table('raw_material_stocks')
+            ->where('stock_on_hand', '>', 0)
+            ->selectRaw("
+                COUNT(CASE WHEN status = 'active' AND is_frozen = 0 AND expired_date IS NOT NULL AND DATE(expired_date) <= ? THEN 1 END) as expired_count,
+                COUNT(CASE WHEN status = 'active' AND is_frozen = 0 AND expired_date IS NOT NULL AND DATE(expired_date) > ? AND DATE(expired_date) <= ? THEN 1 END) as near_count,
+                COUNT(CASE WHEN status = 'pending_destruction' THEN 1 END) as quarantined_count
+            ", [$todayDate, $todayDate, $horizonDate])
+            ->first();
+
+        $cpExpired = CompoundedProduct::where('status', 'active')
+            ->where('qty_hasil', '>', 0)
+            ->whereNotNull('bud_date')
+            ->whereDate('bud_date', '<=', $todayDate)
+            ->count();
+
+        $destroyedCount = (int) DB::table('inventory_losses')
+            ->whereIn('tipe_loss', ['expired_destruction', 'bud_destruction', 'damaged_destruction'])
+            ->selectRaw("COUNT(DISTINCT COALESCE(bap_number, CONCAT('BAP-', id))) as doc_count")
+            ->value('doc_count');
+
+        return [
+            'expired_count' => (int) ($wi->expired_count ?? 0) + (int) ($rm->expired_count ?? 0) + $cpExpired,
+            'near_expired_count' => (int) ($wi->near_count ?? 0) + (int) ($rm->near_count ?? 0),
+            'quarantined_count' => (int) ($wi->quarantined_count ?? 0) + (int) ($rm->quarantined_count ?? 0),
+            'destroyed_count' => $destroyedCount,
+        ];
+    }
+
+    private function getGroupedDestructionLogs()
+    {
+        $types = ['expired_destruction', 'bud_destruction', 'damaged_destruction'];
+
+        $paginator = DB::table('inventory_losses')
+            ->whereIn('tipe_loss', $types)
+            ->selectRaw("COALESCE(bap_number, CONCAT('BAP-', id)) as bap_key, MIN(id) as first_id, MAX(id) as latest_id")
+            ->groupBy('bap_key')
+            ->orderByDesc('latest_id')
+            ->paginate(10, ['*'], 'bap_page')
+            ->withQueryString();
+
+        $keys = $paginator->getCollection()->pluck('bap_key')->all();
+        $rowsByKey = collect();
+
+        if (!empty($keys)) {
+            $rowsByKey = InventoryLoss::select([
+                    'id', 'bap_number', 'tipe_loss', 'medicine_id', 'raw_material_id',
+                    'compounded_product_id', 'batch_no', 'expired_date', 'qty_lost',
+                    'unit', 'destruction_method', 'witness_name', 'reason', 'notes',
+                    'user_id', 'created_at',
+                ])
+                ->with([
+                    'medicine:id,nama_obat,kode_obat,classification,satuan_stok',
+                    'rawMaterial:id,nama_bahan,kode_bahan,golongan_bahan,satuan_dasar_penggunaan',
+                    'compoundedProduct:id,nama_produk,batch_no,satuan',
+                    'user:id,name',
+                ])
+                ->whereIn('tipe_loss', $types)
+                ->whereIn(DB::raw("COALESCE(bap_number, CONCAT('BAP-', id))"), $keys)
+                ->orderBy('id')
+                ->get()
+                ->groupBy(fn ($r) => $r->bap_number ?: ('BAP-' . $r->id));
+        }
+
+        $paginator->setCollection(
+            $paginator->getCollection()->map(function ($group) use ($rowsByKey) {
+                $groupRows = $rowsByKey->get($group->bap_key, collect());
+                $first = $groupRows->first();
+
+                return [
+                    'id' => (int) $group->first_id,
+                    'bap_number' => $first?->bap_number ?: $group->bap_key,
+                    'created_at' => $first?->created_at?->toIso8601String(),
+                    'items_count' => $groupRows->count(),
+                    'destruction_method' => $first?->destruction_method,
+                    'reason' => $first?->reason,
+                    'witness_name' => $first?->witness_name,
+                    'user_name' => $first?->user?->name,
+                    'items' => $groupRows->map(fn ($r) => [
+                        'id' => $r->id,
+                        'item_name' => $r->medicine?->nama_obat ?? $r->rawMaterial?->nama_bahan ?? $r->compoundedProduct?->nama_produk ?? '-',
+                        'batch_no' => $r->batch_no ?: '-',
+                        'expired_date' => $r->expired_date?->format('Y-m-d'),
+                        'qty_lost' => (float) $r->qty_lost,
+                        'unit' => $r->unit ?: ($r->medicine?->satuan_stok ?? $r->rawMaterial?->satuan_dasar_penggunaan ?? $r->compoundedProduct?->satuan ?? 'Unit'),
+                    ])->values()->all(),
+                ];
+            })
+        );
+
+        return $paginator;
+    }
+
+    private function getDisposalBatches(): array
+    {
+        $today = today();
+        $horizon = today()->addDays(90);
+        $budHorizon = today()->addDays(7);
+        $batches = [];
+
+        $medBatches = WarehouseInventory::select([
+                'id', 'incoming_stock_id', 'medicine_id', 'batch_no', 'expired_date',
+                'stock_on_hand', 'status', 'location_type', 'location_id',
+            ])
+            ->with([
+                'medicine:id,nama_obat,kode_obat,kfa_code,barcode,satuan_stok,classification',
+                'kasir:id,name',
+                'incomingStock:id,faktur_no,supplier_id',
+            ])
+            ->where('stock_on_hand', '>', 0)
+            ->where(function ($q) use ($horizon) {
+                $q->where('status', 'pending_destruction')
+                  ->orWhere(function ($q2) use ($horizon) {
+                      $q2->where('status', 'active')
+                         ->whereNotNull('expired_date')
+                         ->whereDate('expired_date', '<=', $horizon);
+                  });
+            })
+            ->orderBy('expired_date', 'asc')
+            ->limit(200)
+            ->get();
+
+        foreach ($medBatches as $wi) {
+            $ed = $wi->expired_date ? Carbon::parse($wi->expired_date) : null;
+            $daysLeft = $ed ? $today->diffInDays($ed->copy()->startOfDay(), false) : null;
+            $batches[] = [
+                'source_type' => 'medicine_batch',
+                'batch_id' => $wi->id,
+                'item_name' => $wi->medicine?->nama_obat ?? 'Obat',
+                'item_code' => $wi->medicine?->kode_obat ?: ($wi->medicine?->kfa_code ?: ($wi->medicine?->barcode ?: 'OBAT JADI')),
+                'classification' => $wi->medicine?->classification ?? 'bebas',
+                'batch_no' => $wi->batch_no ?: '-',
+                'expired_date' => $ed?->format('Y-m-d'),
+                'days_left' => $daysLeft,
+                'stock_on_hand' => (float) $wi->stock_on_hand,
+                'unit' => $wi->medicine?->satuan_stok ?? 'Unit',
+                'location_label' => $wi->location_type === 'kasir'
+                    ? ('Kasir: ' . ($wi->kasir?->name ?? 'Kasir'))
+                    : 'Gudang Utama',
+                'status' => $wi->status,
+                'is_expired' => $daysLeft !== null && $daysLeft <= 0,
+                'is_quarantined' => $wi->status === 'pending_destruction',
+                'incoming_stock_id' => $wi->incoming_stock_id,
+                'supplier_id' => $wi->incomingStock?->supplier_id,
+            ];
+        }
+
+        $rmBatches = RawMaterialStock::select([
+                'id', 'raw_material_id', 'batch_no', 'expired_date', 'stock_on_hand', 'status',
+            ])
+            ->with(['rawMaterial:id,nama_bahan,kode_bahan,satuan_dasar_penggunaan,golongan_bahan'])
+            ->where('stock_on_hand', '>', 0)
+            ->where(function ($q) use ($horizon) {
+                $q->where('status', 'pending_destruction')
+                  ->orWhere(function ($q2) use ($horizon) {
+                      $q2->where('status', 'active')
+                         ->whereNotNull('expired_date')
+                         ->whereDate('expired_date', '<=', $horizon);
+                  });
+            })
+            ->orderBy('expired_date', 'asc')
+            ->limit(200)
+            ->get();
+
+        foreach ($rmBatches as $rms) {
+            $ed = $rms->expired_date ? Carbon::parse($rms->expired_date) : null;
+            $daysLeft = $ed ? $today->diffInDays($ed->copy()->startOfDay(), false) : null;
+            $batches[] = [
+                'source_type' => 'raw_material_batch',
+                'batch_id' => $rms->id,
+                'item_name' => $rms->rawMaterial?->nama_bahan ?? 'Bahan Baku',
+                'item_code' => $rms->rawMaterial?->kode_bahan ?? '-',
+                'classification' => strtolower($rms->rawMaterial?->golongan_bahan ?? 'bebas'),
+                'batch_no' => $rms->batch_no ?: '-',
+                'expired_date' => $ed?->format('Y-m-d'),
+                'days_left' => $daysLeft,
+                'stock_on_hand' => (float) $rms->stock_on_hand,
+                'unit' => $rms->rawMaterial?->satuan_dasar_penggunaan ?? 'Gram',
+                'location_label' => 'Lab / Bahan Baku',
+                'status' => $rms->status,
+                'is_expired' => $daysLeft !== null && $daysLeft <= 0,
+                'is_quarantined' => $rms->status === 'pending_destruction',
+                'incoming_stock_id' => null,
+                'supplier_id' => null,
+            ];
+        }
+
+        $compProducts = CompoundedProduct::select([
+                'id', 'nama_produk', 'batch_no', 'bud_date', 'qty_hasil', 'satuan', 'status',
+            ])
+            ->where('status', 'active')
+            ->where('qty_hasil', '>', 0)
+            ->whereNotNull('bud_date')
+            ->whereDate('bud_date', '<=', $budHorizon)
+            ->orderBy('bud_date', 'asc')
+            ->limit(200)
+            ->get();
+
+        foreach ($compProducts as $cp) {
+            $bud = $cp->bud_date ? Carbon::parse($cp->bud_date) : null;
+            $daysLeft = $bud ? $today->diffInDays($bud->copy()->startOfDay(), false) : null;
+            $batches[] = [
+                'source_type' => 'compounded_product',
+                'batch_id' => $cp->id,
+                'item_name' => $cp->nama_produk,
+                'item_code' => 'PRODUK RACIKAN',
+                'classification' => '',
+                'batch_no' => $cp->batch_no ?: '-',
+                'expired_date' => $bud?->format('Y-m-d'),
+                'days_left' => $daysLeft,
+                'stock_on_hand' => (float) $cp->qty_hasil,
+                'unit' => $cp->satuan ?: 'Paket',
+                'location_label' => 'Etalase Racikan',
+                'status' => $cp->status,
+                'is_expired' => $daysLeft !== null && $daysLeft <= 0,
+                'is_quarantined' => false,
+                'incoming_stock_id' => null,
+                'supplier_id' => null,
+            ];
+        }
+
+        usort($batches, fn ($a, $b) => strcmp($a['expired_date'] ?? '9999-12-31', $b['expired_date'] ?? '9999-12-31'));
+
+        return $batches;
+    }
+
+    public function quarantineBatch(Request $request)
+    {
+        $v = $request->validate([
+            'source_type' => 'required|in:medicine_batch,raw_material_batch',
+            'batch_id' => 'required|integer',
+            'action' => 'required|in:quarantine,restore',
+            'notes' => 'nullable|string|max:255',
+        ]);
+
+        return DB::transaction(function () use ($v, $request) {
+            $isRestore = $v['action'] === 'restore';
+            $targetStatus = $isRestore ? 'active' : 'pending_destruction';
+
+            if ($v['source_type'] === 'medicine_batch') {
+                $batch = WarehouseInventory::with('medicine')->lockForUpdate()->findOrFail($v['batch_id']);
+                if ($isRestore && $batch->expired_date && Carbon::parse($batch->expired_date)->startOfDay()->lte(today())) {
+                    return redirect()->back()->with('error', 'Batch yang sudah kedaluwarsa tidak dapat dikembalikan ke stok aktif.');
+                }
+                $batch->status = $targetStatus;
+                if (!empty($v['notes'])) {
+                    $batch->notes = $v['notes'];
+                }
+                $batch->save();
+                $batch->medicine?->recalculateStock();
+                $itemLabel = ($batch->medicine?->nama_obat ?? 'Obat') . " (Batch {$batch->batch_no})";
+                $modelClass = WarehouseInventory::class;
+            } else {
+                $batch = RawMaterialStock::with('rawMaterial')->lockForUpdate()->findOrFail($v['batch_id']);
+                if ($isRestore && $batch->expired_date && Carbon::parse($batch->expired_date)->startOfDay()->lte(today())) {
+                    return redirect()->back()->with('error', 'Batch yang sudah kedaluwarsa tidak dapat dikembalikan ke stok aktif.');
+                }
+                $batch->status = $targetStatus;
+                if (!empty($v['notes'])) {
+                    $batch->notes = $v['notes'];
+                }
+                $batch->save();
+                $batch->rawMaterial?->recalculateStock();
+                $itemLabel = ($batch->rawMaterial?->nama_bahan ?? 'Bahan Baku') . " (Batch {$batch->batch_no})";
+                $modelClass = RawMaterialStock::class;
+            }
+
+            AuditTrail::log(
+                $request->user()->id,
+                $isRestore ? 'RESTORE_QUARANTINE_BATCH' : 'QUARANTINE_BATCH',
+                ($isRestore ? 'Mengembalikan batch dari karantina: ' : 'Memindahkan batch ke karantina ED: ') . $itemLabel,
+                $modelClass,
+                $batch->id
+            );
+
+            return redirect()->back()->with('success', $isRestore
+                ? "Batch {$itemLabel} berhasil dipulihkan ke stok aktif."
+                : "Batch {$itemLabel} dipindahkan ke status Karantina.");
+        });
+    }
+
+    public function destroyBatch(Request $request)
+    {
+        // Normalize single-item payload to items[] so both 1-item & multi-select use 1 path
+        if (!$request->has('items') && $request->filled('source_type')) {
+            $request->merge([
+                'items' => [[
+                    'source_type' => $request->input('source_type'),
+                    'batch_id' => $request->input('batch_id'),
+                    'qty_destroy' => $request->input('qty_destroy'),
+                ]],
+            ]);
+        }
+
+        $v = $request->validate([
+            'items' => 'required|array|min:1',
+            'items.*.source_type' => 'required|in:medicine_batch,raw_material_batch,compounded_product',
+            'items.*.batch_id' => 'required|integer',
+            'items.*.qty_destroy' => 'required|numeric|min:0.01',
+            'destruction_method' => 'required|string|max:150',
+            'witness_name' => 'required|string|max:150',
+            'reason' => 'required|string|max:255',
+            'notes' => 'nullable|string|max:500',
+        ]);
+
+        return DB::transaction(function () use ($v, $request) {
+            $bapNumber = InventoryLoss::generateBapNumber();
+            $userId = (int) $request->user()->id;
+            $firstLoss = null;
+            $labels = [];
+
+            foreach ($v['items'] as $itemData) {
+                $qtyDestroy = (float) $itemData['qty_destroy'];
+                $sourceType = $itemData['source_type'];
+                $batchId = (int) $itemData['batch_id'];
+
+                if ($sourceType === 'medicine_batch') {
+                    $wi = WarehouseInventory::with(['medicine', 'incomingStock'])->lockForUpdate()->findOrFail($batchId);
+                    if ((float) $wi->stock_on_hand < $qtyDestroy) {
+                        $medName = $wi->medicine?->nama_obat ?? 'Obat';
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'items' => "Jumlah pemusnahan {$medName} (Batch {$wi->batch_no}) melebihi sisa stok ({$wi->stock_on_hand}).",
+                        ]);
+                    }
+
+                    $unit = $wi->medicine?->satuan_stok ?? 'Unit';
+                    $loss = InventoryLoss::create([
+                        'tipe_loss' => 'expired_destruction',
+                        'bap_number' => $bapNumber,
+                        'medicine_id' => $wi->medicine_id,
+                        'warehouse_inventory_id' => $wi->id,
+                        'batch_no' => $wi->batch_no,
+                        'expired_date' => $wi->expired_date,
+                        'qty_lost' => $qtyDestroy,
+                        'unit' => $unit,
+                        'reason' => $v['reason'],
+                        'destruction_method' => $v['destruction_method'],
+                        'witness_name' => $v['witness_name'],
+                        'notes' => $v['notes'] ?? null,
+                        'user_id' => $userId,
+                        'status' => 'approved',
+                    ]);
+
+                    $qtyBefore = (float) ($wi->medicine?->stok_total ?? 0);
+                    $wi->setMutationContext('destruction', $loss, "Pemusnahan {$bapNumber}: {$v['reason']}");
+                    $wi->stock_on_hand = round(max(0, (float) $wi->stock_on_hand - $qtyDestroy), 2);
+                    if ($wi->stock_on_hand <= 0) {
+                        $wi->stock_on_hand = 0;
+                        $wi->status = 'pending_destruction';
+                    }
+                    $wi->save();
+
+                    if ($wi->incomingStock) {
+                        $wi->incomingStock->qty_converted = max(0, (int) round($wi->incomingStock->qty_converted - $qtyDestroy));
+                        $wi->incomingStock->saveQuietly();
+                    }
+
+                    $wi->medicine?->recalculateStock();
+                    $qtyAfter = (float) ($wi->medicine?->fresh()?->stok_total ?? max(0, $qtyBefore - $qtyDestroy));
+
+                    StockLog::create([
+                        'medicine_id' => $wi->medicine_id,
+                        'action' => 'PEMUSNAHAN_ED',
+                        'qty_before' => $qtyBefore,
+                        'qty_after' => $qtyAfter,
+                        'change_amount' => -$qtyDestroy,
+                        'reason' => "Pemusnahan {$bapNumber}: {$v['reason']}",
+                        'user_id' => $userId,
+                    ]);
+                    $labels[] = ($wi->medicine?->nama_obat ?? 'Obat') . " ({$qtyDestroy} {$unit})";
+                } elseif ($sourceType === 'raw_material_batch') {
+                    $rms = RawMaterialStock::with('rawMaterial')->lockForUpdate()->findOrFail($batchId);
+                    if ((float) $rms->stock_on_hand < $qtyDestroy) {
+                        $rmName = $rms->rawMaterial?->nama_bahan ?? 'Bahan Baku';
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'items' => "Jumlah pemusnahan {$rmName} (Batch {$rms->batch_no}) melebihi sisa stok ({$rms->stock_on_hand}).",
+                        ]);
+                    }
+
+                    $unit = $rms->rawMaterial?->satuan_dasar_penggunaan ?? 'Gram';
+                    $loss = InventoryLoss::create([
+                        'tipe_loss' => 'expired_destruction',
+                        'bap_number' => $bapNumber,
+                        'raw_material_id' => $rms->raw_material_id,
+                        'raw_material_stock_id' => $rms->id,
+                        'batch_no' => $rms->batch_no,
+                        'expired_date' => $rms->expired_date,
+                        'qty_lost' => $qtyDestroy,
+                        'unit' => $unit,
+                        'reason' => $v['reason'],
+                        'destruction_method' => $v['destruction_method'],
+                        'witness_name' => $v['witness_name'],
+                        'notes' => $v['notes'] ?? null,
+                        'user_id' => $userId,
+                        'status' => 'approved',
+                    ]);
+
+                    $qtyBefore = (float) ($rms->rawMaterial?->stok_total ?? 0);
+                    $rms->setMutationContext('destruction', $loss, "Pemusnahan {$bapNumber}: {$v['reason']}");
+                    $rms->stock_on_hand = round(max(0, (float) $rms->stock_on_hand - $qtyDestroy), 2);
+                    if ($rms->stock_on_hand <= 0) {
+                        $rms->stock_on_hand = 0;
+                        $rms->status = 'destroyed';
+                    }
+                    $rms->save();
+
+                    $rms->rawMaterial?->recalculateStock();
+                    $qtyAfter = (float) ($rms->rawMaterial?->fresh()?->stok_total ?? max(0, $qtyBefore - $qtyDestroy));
+
+                    StockLog::create([
+                        'raw_material_id' => $rms->raw_material_id,
+                        'action' => 'PEMUSNAHAN_ED',
+                        'qty_before' => $qtyBefore,
+                        'qty_after' => $qtyAfter,
+                        'change_amount' => -$qtyDestroy,
+                        'reason' => "Pemusnahan {$bapNumber}: {$v['reason']}",
+                        'user_id' => $userId,
+                    ]);
+                    $labels[] = ($rms->rawMaterial?->nama_bahan ?? 'Bahan Baku') . " ({$qtyDestroy} {$unit})";
+                } else {
+                    $cp = CompoundedProduct::with('submission')->lockForUpdate()->findOrFail($batchId);
+                    if ((float) $cp->qty_hasil < $qtyDestroy) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'items' => "Jumlah pemusnahan {$cp->nama_produk} (Batch {$cp->batch_no}) melebihi sisa stok ({$cp->qty_hasil}).",
+                        ]);
+                    }
+
+                    $unit = $cp->satuan ?: 'Paket';
+                    $loss = InventoryLoss::create([
+                        'tipe_loss' => 'bud_destruction',
+                        'bap_number' => $bapNumber,
+                        'compounded_product_id' => $cp->id,
+                        'batch_no' => $cp->batch_no,
+                        'expired_date' => $cp->bud_date,
+                        'qty_lost' => $qtyDestroy,
+                        'unit' => $unit,
+                        'reason' => $v['reason'],
+                        'destruction_method' => $v['destruction_method'],
+                        'witness_name' => $v['witness_name'],
+                        'notes' => $v['notes'] ?? null,
+                        'user_id' => $userId,
+                        'status' => 'approved',
+                    ]);
+
+                    $cp->qty_hasil = round(max(0, (float) $cp->qty_hasil - $qtyDestroy), 2);
+                    if ($cp->qty_hasil <= 0) {
+                        $cp->qty_hasil = 0;
+                        $cp->status = 'destroyed';
+                        if ($cp->submission) {
+                            $cp->submission->update(['status' => 'destroyed']);
+                        }
+                    }
+                    $cp->save();
+                    $labels[] = "{$cp->nama_produk} ({$qtyDestroy} {$unit})";
+                }
+
+                $firstLoss ??= $loss;
+            }
+
+            $itemCount = count($labels);
+            AuditTrail::log(
+                $userId,
+                'DESTROY_EXPIRED_STOCK',
+                "Pemusnahan stok ({$bapNumber}, {$itemCount} item): " . implode('; ', $labels) . " [{$v['destruction_method']}]",
+                InventoryLoss::class,
+                $firstLoss?->id
+            );
+
+            return redirect()->back()
+                ->with('success', "Pemusnahan {$itemCount} item berhasil dicatat dengan No. BAP {$bapNumber}.")
+                ->with('bap_loss_id', $firstLoss?->id);
+        });
+    }
+
+    public function exportBapPdf(InventoryLoss $loss)
+    {
+        $relations = [
+            'medicine:id,nama_obat,kode_obat,kfa_code,barcode,classification,satuan_stok',
+            'rawMaterial:id,nama_bahan,kode_bahan,golongan_bahan,satuan_dasar_penggunaan',
+            'compoundedProduct:id,nama_produk,batch_no,bud_date,satuan',
+            'user:id,name',
+        ];
+
+        $loss->load($relations);
+        $items = $loss->bap_number
+            ? InventoryLoss::with($relations)->where('bap_number', $loss->bap_number)->orderBy('id')->get()
+            : collect([$loss]);
+
+        $pdf = Pdf::loadView('exports.bap-destruction-pdf', [
+            'loss' => $loss,
+            'items' => $items,
+            'settings' => Setting::current(),
+            'logoKinanthi' => $this->getLogoBase64('logo'),
+            'logoKemenkes' => $this->getLogoBase64('kemenkes'),
+            'printedAt' => Carbon::now('Asia/Jakarta')->format('d/m/Y H:i:s') . ' WIB',
+            'dateNow' => Carbon::now('Asia/Jakarta')->locale('id')->translatedFormat('d F Y'),
+        ])->setPaper('a4', 'portrait');
+
+        return $pdf->stream(($loss->bap_number ?: 'BAP-' . $loss->id) . '.pdf');
+    }
+
+    private function getLogoBase64(string $type): ?string
+    {
+        $candidates = $type === 'kemenkes'
+            ? [public_path('images/kemenkes-clean.webp'), public_path('images/kemenkes.webp')]
+            : [public_path('images/logo-clean.webp'), public_path('images/logo.webp')];
+
+        foreach ($candidates as $path) {
+            if (file_exists($path)) {
+                $ext = pathinfo($path, PATHINFO_EXTENSION);
+                return 'data:image/' . $ext . ';base64,' . base64_encode(file_get_contents($path));
+            }
+        }
+
+        return null;
     }
 
     public function storeReturn(Request $request)
@@ -203,6 +748,8 @@ class AdminInventoryController extends Controller
         if ($selectedKasirId) {
             $hasStockScope = function($q) use ($selectedKasirId) {
                 $q->where('stock_on_hand', '>', 0)
+                  ->where('status', 'active')
+                  ->where('is_frozen', false)
                   ->where(function($sq) use ($selectedKasirId) {
                       $sq->where('location_type', 'gudang')
                          ->orWhere(function($ssq) use ($selectedKasirId) {
@@ -223,7 +770,8 @@ class AdminInventoryController extends Controller
                 'satuan_besar',
                 'rasio_konversi',
                 'classification',
-                'kategori'
+                'kategori',
+                'selling_price',
             ])
             ->with([
                 'latestIncomingStock' => fn($q) => $q->select([
@@ -237,13 +785,15 @@ class AdminInventoryController extends Controller
                 ]),
                 'warehouseInventories' => function($q) use ($selectedKasirId) {
                     $q->where('stock_on_hand', '>', 0)
+                      ->where('status', 'active')
+                      ->where('is_frozen', false)
                       ->where(function($sq) use ($selectedKasirId) {
                           $sq->where('location_type', 'gudang')
                              ->orWhere(function($ssq) use ($selectedKasirId) {
                                  $ssq->where('location_type', 'kasir')->where('location_id', $selectedKasirId);
                              });
                       })
-                      ->select(['id', 'medicine_id', 'location_type', 'location_id', 'stock_on_hand']);
+                      ->select(['id', 'medicine_id', 'location_type', 'location_id', 'stock_on_hand', 'expired_date']);
                 }
             ])
             ->whereHas('warehouseInventories', $hasStockScope);
@@ -251,9 +801,21 @@ class AdminInventoryController extends Controller
             $medicinesCollection = $query->orderBy('nama_obat', 'asc')->get();
 
             // Map and reduce payload footprint
-            $medicinesCollection->transform(function ($medicine) {
-                $gudangStock = (float) $medicine->warehouseInventories->where('location_type', 'gudang')->sum('stock_on_hand');
+            $today = Carbon::today();
+            $medicinesCollection->transform(function ($medicine) use ($today) {
+                $gudangInventories = $medicine->warehouseInventories->where('location_type', 'gudang');
+                $validGudang = $gudangInventories->filter(fn ($inv) => !$inv->expired_date || Carbon::parse($inv->expired_date)->startOfDay()->gt($today));
+                $expiredGudang = $gudangInventories->filter(fn ($inv) => $inv->expired_date && Carbon::parse($inv->expired_date)->startOfDay()->lte($today));
+
+                $gudangStock = (float) $validGudang->sum('stock_on_hand');
+                $expiredGudangStock = (float) $expiredGudang->sum('stock_on_hand');
                 $kasirStock = (float) $medicine->warehouseInventories->where('location_type', 'kasir')->sum('stock_on_hand');
+
+                $nearestExp = $validGudang->whereNotNull('expired_date')->min('expired_date');
+                $medicine->nearest_expired_date = $nearestExp ? Carbon::parse($nearestExp)->format('Y-m-d') : null;
+                $medicine->is_near_expired = $nearestExp ? $today->diffInDays(Carbon::parse($nearestExp)->startOfDay(), false) <= 90 : false;
+                $medicine->expired_gudang_stock = $expiredGudangStock;
+                $medicine->has_only_expired_stock = $gudangStock <= 0 && $kasirStock <= 0 && $expiredGudangStock > 0;
                 
                 $satuanTerkecil = $medicine->satuan_stok ?: ($medicine->base_unit ?: 'Pcs');
                 $medicine->stok_gudang = $gudangStock;
@@ -313,17 +875,29 @@ class AdminInventoryController extends Controller
                 
                 if ($action === 'transfer') {
                     // Transfer: Gudang -> Kasir
-                    // 1. Ambil stok Gudang dengan FEFO
+                    // 0. Pastikan harga jual obat sudah ditetapkan sebelum masuk etalase Kasir
+                    $med = Medicine::select(['id', 'nama_obat', 'selling_price'])->findOrFail($medicineId);
+                    if ((float) ($med->selling_price ?? 0) <= 0) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'items' => "Distribusi gagal: Obat \"{$med->nama_obat}\" belum memiliki harga jual. Harap isi harga jual terlebih dahulu di menu Penetapan Harga.",
+                        ]);
+                    }
+
+                    // 1. Ambil stok Gudang aktif non-kedaluwarsa dengan FEFO
                     $gudangInventories = WarehouseInventory::where('medicine_id', $medicineId)
                         ->gudang()
+                        ->active()
                         ->where('stock_on_hand', '>', 0)
+                        ->where(fn($e) => $e->whereNull('expired_date')->orWhereDate('expired_date', '>', now()))
                         ->orderBy('expired_date', 'asc')
                         ->lockForUpdate()
                         ->get();
                         
                     $totalAvailable = $gudangInventories->sum('stock_on_hand');
                     if ($totalAvailable < $qtyNeeded) {
-                        throw new Exception("Stok gudang tidak mencukupi untuk obat ID {$medicineId}.");
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'items' => "Distribusi gagal: Stok aktif tidak kedaluwarsa di gudang untuk \"{$med->nama_obat}\" tidak mencukupi (tersedia: {$totalAvailable}).",
+                        ]);
                     }
                     
                     foreach ($gudangInventories as $sourceInv) {

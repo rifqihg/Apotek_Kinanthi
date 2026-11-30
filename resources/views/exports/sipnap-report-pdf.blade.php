@@ -184,6 +184,11 @@
             color: #5B21B6;
             text-transform: uppercase;
         }
+        .text-prekursor {
+            font-weight: bold;
+            color: #1D4ED8;
+            text-transform: uppercase;
+        }
 
         .total-row td {
             background-color: #F1F5F9;
@@ -246,8 +251,8 @@
     <div class="kop-divider"></div>
 
     <!-- JUDUL DOKUMEN -->
-    <div class="doc-title">LAPORAN BULANAN PENGGUNAAN NARKOTIKA &amp; PSIKOTROPIKA (SIPNAP)</div>
-    <div class="doc-subtitle">Sistem Pelaporan Narkotika dan Psikotropika &bull; Permenkes RI No. 3 Tahun 2015</div>
+    <div class="doc-title">LAPORAN BULANAN PENGGUNAAN NARKOTIKA, PSIKOTROPIKA &amp; PREKURSOR (SIPNAP)</div>
+    <div class="doc-subtitle">Sistem Pelaporan Narkotika, Psikotropika &amp; Prekursor Farmasi &bull; Permenkes RI No. 3 Tahun 2015</div>
 
     <!-- METADATA DOKUMEN -->
     <table class="meta-table">
@@ -270,11 +275,12 @@
     <table class="summary-table">
         <thead>
             <tr>
-                <th style="width: 20%;">TOTAL ITEM TERDAFTAR</th>
-                <th style="width: 20%;">SEDIAAN NARKOTIKA</th>
-                <th style="width: 20%;">SEDIAAN PSIKOTROPIKA</th>
-                <th style="width: 20%;">TOTAL PEMASUKAN</th>
-                <th style="width: 20%;">TOTAL PENGELUARAN</th>
+                <th style="width: 17%;">TOTAL ITEM</th>
+                <th style="width: 16%;">NARKOTIKA</th>
+                <th style="width: 16%;">PSIKOTROPIKA</th>
+                <th style="width: 17%;">PREKURSOR</th>
+                <th style="width: 17%;">TOTAL PEMASUKAN</th>
+                <th style="width: 17%;">TOTAL PENGELUARAN</th>
             </tr>
         </thead>
         <tbody>
@@ -282,6 +288,7 @@
                 <td>{{ number_format($summary['total_items'] ?? 0, 0, ',', '.') }} Item</td>
                 <td style="color: #991B1B;">{{ number_format($summary['total_narkotika'] ?? 0, 0, ',', '.') }} Item</td>
                 <td style="color: #5B21B6;">{{ number_format($summary['total_psikotropika'] ?? 0, 0, ',', '.') }} Item</td>
+                <td style="color: #1D4ED8;">{{ number_format($summary['total_prekursor'] ?? 0, 0, ',', '.') }} Item</td>
                 <td style="color: #065F46;">+{{ $fmt($summary['total_pemasukan'] ?? 0) }}</td>
                 <td style="color: #991B1B;">-{{ $fmt($summary['total_pengeluaran'] ?? 0) }}</td>
             </tr>
@@ -314,6 +321,8 @@
                             <span class="text-narkotika">Narkotika</span>
                         @elseif($row['classification'] === 'psikotropika')
                             <span class="text-psikotropika">Psikotropika</span>
+                        @elseif($row['classification'] === 'prekursor')
+                            <span class="text-prekursor">Prekursor</span>
                         @else
                             <span>{{ strtoupper($row['classification'] ?? '-') }}</span>
                         @endif
@@ -327,7 +336,7 @@
             @empty
                 <tr>
                     <td colspan="9" class="text-center" style="padding: 15px; color: #555555; font-style: italic;">
-                        Tidak ada data pergerakan stok sediaan Narkotika atau Psikotropika pada periode ini.
+                        Tidak ada data pergerakan stok sediaan Narkotika, Psikotropika, atau Prekursor pada periode ini.
                     </td>
                 </tr>
             @endforelse

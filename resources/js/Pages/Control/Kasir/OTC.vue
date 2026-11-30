@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { Head, router, usePage } from '@inertiajs/vue3';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
+import PaginationBar from '@/Components/PaginationBar.vue';
 import { toast } from '@/Components/ui/toast';
 import { useSmartSync } from '@/Composables/useSmartSync';
 import { 
@@ -143,6 +144,27 @@ const filteredMedicines = computed(() => {
     return filtered.sort((a, b) => (a.nama_obat || '').localeCompare(b.nama_obat || ''));
 });
 
+const medPage = ref(1);
+const compPage = ref(1);
+const itemsPerPage = 16;
+
+watch([searchQuery, selectedCategory, sortBy], () => {
+    medPage.value = 1;
+});
+
+watch(searchQuery, () => {
+    compPage.value = 1;
+});
+
+const medTotalPages = computed(() => Math.ceil(filteredMedicines.value.length / itemsPerPage) || 1);
+watch(medTotalPages, (total) => {
+    if (medPage.value > total) medPage.value = total;
+});
+const paginatedMedicines = computed(() => {
+    const start = (medPage.value - 1) * itemsPerPage;
+    return filteredMedicines.value.slice(start, start + itemsPerPage);
+});
+
 const cart = ref([]);
 const paymentMethod = ref('tunai');
 const discountAmount = ref(0);
@@ -209,6 +231,15 @@ const filteredCompounded = computed(() => {
     });
 });
 
+const compTotalPages = computed(() => Math.ceil(filteredCompounded.value.length / itemsPerPage) || 1);
+watch(compTotalPages, (total) => {
+    if (compPage.value > total) compPage.value = total;
+});
+const paginatedCompounded = computed(() => {
+    const start = (compPage.value - 1) * itemsPerPage;
+    return filteredCompounded.value.slice(start, start + itemsPerPage);
+});
+
 // --- CART COMPUTATIONS ---
 const subtotal = computed(() => cart.value.reduce((sum, item) => sum + item.subtotal, 0));
 const finalDiscount = computed(() => {
@@ -228,11 +259,14 @@ const getCartItemQty = (id, itemType) => {
 
 // --- ADD TO CART (CARD CLICK) ---
 const addToCart = (item, itemType) => {
-    const maxStock = itemType === 'obat_jadi' ? (item.stok_kasir || 0) : 9999;
+    const maxStock = itemType === 'obat_jadi' ? Number(item.stok_kasir || 0) : Number(item.qty_hasil || 0);
     
-    if (itemType === 'obat_jadi' && maxStock <= 0) {
-        toast.warning('Stok Kasir Kosong', {
-            description: `Stok ${item.nama_obat} di kasir Anda saat ini adalah 0. Silakan minta Admin melakukan distribusi stok terlebih dahulu.`
+    if (maxStock <= 0) {
+        const itemName = itemType === 'obat_jadi' ? item.nama_obat : item.nama_produk;
+        toast.warning(itemType === 'obat_jadi' ? 'Stok Kasir Kosong' : 'Stok Racikan Kosong', {
+            description: itemType === 'obat_jadi'
+                ? `Stok ${itemName} di kasir Anda saat ini adalah 0. Silakan minta Admin melakukan distribusi stok terlebih dahulu.`
+                : `Stok ${itemName} sudah habis.`
         });
         return;
     }
@@ -240,16 +274,28 @@ const addToCart = (item, itemType) => {
     const existing = cart.value.find(c => c.id === item.id && c.item_type === itemType);
     if (existing) {
         if (existing.quantity >= maxStock) {
-            toast.info('Batas Stok Kasir Tercapai', {
-                description: `Maksimal stok yang tersedia di etalase kasir Anda adalah ${maxStock} ${existing.satuan}.`
+            toast.info('Batas Stok Tercapai', {
+                description: `Maksimal stok yang tersedia adalah ${maxStock} ${existing.satuan}.`
             });
             return;
         }
         existing.quantity++;
         existing.subtotal = existing.quantity * existing.unit_price;
     } else {
-        const unit = itemType === 'obat_jadi' ? (item.satuan || item.satuan_terkecil || item.satuan_stok || 'Pcs') : 'Paket';
+        const unit = itemType === 'obat_jadi' ? (item.satuan || item.satuan_terkecil || item.satuan_stok || 'Pcs') : (item.satuan || 'Paket');
         const price = Number(itemType === 'obat_jadi' ? item.selling_price : item.harga_jual) || 0;
+        const expDate = itemType === 'obat_jadi' ? item.nearest_expired_date : item.bud_date;
+        const daysLeft = itemType === 'obat_jadi' ? item.days_until_expired : item.days_until_bud;
+        const isNearExp = itemType === 'obat_jadi' ? Boolean(item.is_near_expired) : Boolean(item.is_near_bud);
+
+        if (isNearExp && expDate) {
+            const labelType = itemType === 'obat_jadi' ? 'ED batch FEFO' : 'BUD racikan';
+            const formattedDate = new Date(expDate).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+            toast.warning('Peringatan Kedaluwarsa Dekat', {
+                description: `${itemType === 'obat_jadi' ? item.nama_obat : item.nama_produk} memiliki ${labelType} ${formattedDate} (${daysLeft} hari lagi). Pastikan layak konsumsi selama durasi pemakaian pasien.`,
+                duration: 5000,
+            });
+        }
         
         cart.value.push({
             id: item.id,
@@ -260,7 +306,10 @@ const addToCart = (item, itemType) => {
             quantity: 1,
             maxStock: maxStock,
             subtotal: price,
-            foto_obat: item.foto_obat || null
+            foto_obat: item.foto_obat || null,
+            nearest_expired_date: expDate || null,
+            days_until_expired: daysLeft ?? null,
+            is_near_expired: isNearExp,
         });
     }
 };
@@ -557,7 +606,7 @@ onUnmounted(() => {
                         <!-- PRODUCT CARDS GRID (RESPONSIVE AUTO-FILL: 4 KOLOM SAAT SIDEBAR BUKA, 5-6 KOLOM SAAT SIDEBAR TUTUP) -->
                         <div v-else class="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3 sm:gap-3.5">
                             <div 
-                                v-for="obat in filteredMedicines" 
+                                v-for="obat in paginatedMedicines" 
                                 :key="obat.id"
                                 @click="addToCart(obat, 'obat_jadi')"
                                 :class="[
@@ -603,7 +652,13 @@ onUnmounted(() => {
                                     </div>
 
                                     <!-- FLOATING STOK KASIR (Bottom-Left Gambar) -->
-                                    <div class="absolute left-2 bottom-2 z-10">
+                                    <div class="absolute left-2 bottom-2 z-10 flex flex-col items-start gap-1">
+                                        <span 
+                                            v-if="obat.is_near_expired && obat.nearest_expired_date"
+                                            class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-amber-500 text-white shadow-xs"
+                                        >
+                                            ED: {{ new Date(obat.nearest_expired_date).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: '2-digit' }) }} ({{ obat.days_until_expired }}h)
+                                        </span>
                                         <span 
                                             class="px-2 py-0.5 rounded-md text-[10px] font-bold tracking-tight shadow-xs backdrop-blur-sm flex items-center gap-1"
                                             :class="(obat.stok_kasir || 0) > 5 
@@ -688,11 +743,13 @@ onUnmounted(() => {
 
                         <div v-else class="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3 sm:gap-3.5">
                             <div 
-                                v-for="racikan in filteredCompounded" 
+                                v-for="racikan in paginatedCompounded" 
                                 :key="racikan.id"
                                 @click="addToCart(racikan, 'racikan')"
                                 :class="[
-                                    'cursor-pointer bg-card border-border hover:border-primary/50 hover:shadow-md active:scale-[0.99]',
+                                    Number(racikan.qty_hasil || 0) <= 0
+                                        ? 'opacity-55 cursor-not-allowed bg-slate-50 dark:bg-card/50 border-slate-200 dark:border-border'
+                                        : 'cursor-pointer bg-card border-border hover:border-primary/50 hover:shadow-md active:scale-[0.99]',
                                     getCartItemQty(racikan.id, 'racikan') > 0 
                                         ? 'ring-2 ring-primary border-primary bg-primary/[0.02]' 
                                         : 'shadow-2xs'
@@ -708,10 +765,29 @@ onUnmounted(() => {
                                         </svg>
                                     </div>
 
-                                    <!-- BATCH BADGE (Top-Left Gambar) -->
-                                    <span class="absolute top-2 left-2 bg-card/95 backdrop-blur-sm px-2 py-0.5 rounded-md text-[10px] font-mono font-bold text-foreground border border-border shadow-2xs pointer-events-none">
-                                        Batch: {{ racikan.batch_no }}
+                                    <!-- FLOATING KEMASAN BADGE (Top-Left Gambar, konsisten dengan Obat Jadi) -->
+                                    <span class="absolute top-2 left-2 bg-card/95 backdrop-blur-sm px-2 py-0.5 rounded-md text-[11px] font-semibold text-foreground border border-border shadow-2xs pointer-events-none">
+                                        {{ racikan.satuan || 'Paket' }}
                                     </span>
+
+                                    <!-- FLOATING BUD & STOK RACIKAN (Bottom-Left Gambar) -->
+                                    <div class="absolute left-2 bottom-2 z-10 flex flex-col items-start gap-1 pointer-events-none">
+                                        <span
+                                            v-if="racikan.is_near_bud && racikan.bud_date"
+                                            class="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-amber-500 text-white shadow-xs"
+                                        >
+                                            BUD: {{ new Date(racikan.bud_date).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: '2-digit' }) }} ({{ racikan.days_until_bud }}h)
+                                        </span>
+                                        <span 
+                                            class="px-2 py-0.5 rounded-md text-[10px] font-bold tracking-tight shadow-xs backdrop-blur-sm flex items-center gap-1"
+                                            :class="Number(racikan.qty_hasil || 0) > 5 
+                                                ? 'bg-emerald-600/90 text-white' 
+                                                : (Number(racikan.qty_hasil || 0) > 0 ? 'bg-amber-600/90 text-white' : 'bg-rose-600/90 text-white')"
+                                        >
+                                            <span class="w-1.5 h-1.5 rounded-full bg-white"></span>
+                                            <span>{{ Number(racikan.qty_hasil || 0) > 0 ? `${formatNumber(racikan.qty_hasil)} stok` : 'Habis' }}</span>
+                                        </span>
+                                    </div>
 
                                     <!-- FLOATING CART ACTION / COUNTER BADGE (Top-Right Gambar) -->
                                     <div 
@@ -728,9 +804,14 @@ onUnmounted(() => {
                                 <!-- RACIKAN INFO & PRICE -->
                                 <div class="flex-1 flex flex-col justify-between">
                                     <div>
-                                        <span class="text-[10px] font-semibold uppercase tracking-wider text-fuchsia-600 dark:text-fuchsia-400 block mb-1">
-                                            Produk Racikan
-                                        </span>
+                                        <div class="flex items-center justify-between gap-1.5 mb-1">
+                                            <span class="text-[10px] font-semibold uppercase tracking-wider text-fuchsia-600 dark:text-fuchsia-400 shrink-0">
+                                                Produk Racikan
+                                            </span>
+                                            <span v-if="racikan.batch_no" class="text-[10px] font-mono text-muted-foreground/80 truncate" :title="`Batch: ${racikan.batch_no}`">
+                                                {{ racikan.batch_no }}
+                                            </span>
+                                        </div>
                                         <h4 class="font-bold text-foreground text-xs sm:text-sm leading-snug line-clamp-2 group-hover:text-primary transition-colors">
                                             {{ racikan.nama_produk }}
                                         </h4>
@@ -742,7 +823,7 @@ onUnmounted(() => {
                                                 {{ formatRupiah(racikan.harga_jual) }}
                                             </span>
                                             <span class="text-[11px] font-medium text-muted-foreground">
-                                                / Paket
+                                                / {{ racikan.satuan || 'Paket' }}
                                             </span>
                                         </div>
                                     </div>
@@ -752,6 +833,27 @@ onUnmounted(() => {
                     </div>
 
                 </div>
+
+                <PaginationBar
+                    v-if="activeTab === 'obat_jadi'"
+                    :current-page="medPage"
+                    :total-pages="medTotalPages"
+                    :total-items="filteredMedicines.length"
+                    :per-page="itemsPerPage"
+                    item-label="obat"
+                    class="shrink-0"
+                    @update:page="medPage = $event"
+                />
+                <PaginationBar
+                    v-else
+                    :current-page="compPage"
+                    :total-pages="compTotalPages"
+                    :total-items="filteredCompounded.length"
+                    :per-page="itemsPerPage"
+                    item-label="racikan"
+                    class="shrink-0"
+                    @update:page="compPage = $event"
+                />
             </div>
 
             <!-- ========================================================= -->
@@ -805,9 +907,15 @@ onUnmounted(() => {
                                 <h5 class="font-bold text-foreground text-xs leading-snug line-clamp-2">
                                     {{ item.nama }}
                                 </h5>
-                                <div class="flex items-center gap-1.5 mt-0.5">
+                                <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
                                     <span class="text-[11px] text-muted-foreground font-medium">
                                         {{ formatRupiah(item.unit_price) }} / {{ item.satuan }}
+                                    </span>
+                                    <span
+                                        v-if="item.is_near_expired && item.nearest_expired_date"
+                                        class="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-semibold border border-amber-200 dark:border-amber-800"
+                                    >
+                                        ED/BUD {{ new Date(item.nearest_expired_date).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: '2-digit' }) }}
                                     </span>
                                 </div>
                             </div>

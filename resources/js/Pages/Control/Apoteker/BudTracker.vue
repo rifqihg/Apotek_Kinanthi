@@ -1,11 +1,42 @@
 <script setup>
 import { ref, computed } from 'vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
 
 defineOptions({ layout: ControlLayout });
 
 const props = defineProps({ submissions: Object });
+const page = usePage();
+
+const showWriteOffModal = ref(false);
+const selectedSubmission = ref(null);
+const writeOffForm = useForm({
+    destruction_method: 'Dikeluarkan dari Kemasan & Dihancurkan',
+    witness_name: 'Apoteker Kinanthi',
+    reason: 'Racikan telah melewati Beyond Use Date (BUD)',
+    notes: '',
+});
+
+const openWriteOffModal = (submission) => {
+    selectedSubmission.value = submission;
+    writeOffForm.destruction_method = 'Dikeluarkan dari Kemasan & Dihancurkan';
+    writeOffForm.witness_name = 'Apoteker Kinanthi';
+    writeOffForm.reason = 'Racikan telah melewati Beyond Use Date (BUD)';
+    writeOffForm.notes = '';
+    showWriteOffModal.value = true;
+};
+
+const submitWriteOff = () => {
+    if (!selectedSubmission.value) return;
+    writeOffForm.post(route('control.apoteker.bud-tracker.destroy', selectedSubmission.value.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+            showWriteOffModal.value = false;
+            selectedSubmission.value = null;
+            writeOffForm.reset();
+        },
+    });
+};
 
 const search = ref('');
 const category = ref('all');
@@ -93,6 +124,21 @@ const filteredSubmissions = computed(() => {
 <template>
     <Head title="Monitoring Beyond Use Date (BUD)" />
     <div class="space-y-8">
+        <div
+            v-if="page.props.flash?.bap_loss_id"
+            class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-center justify-between gap-3"
+        >
+            <span class="text-xs font-medium text-emerald-800 dark:text-emerald-200">
+                {{ page.props.flash?.success || 'Pemusnahan racikan berhasil dicatat.' }}
+            </span>
+            <a
+                :href="route('control.admin.returns.bap-pdf', page.props.flash.bap_loss_id)"
+                target="_blank"
+                class="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center shrink-0"
+            >
+                Cetak PDF BAP
+            </a>
+        </div>
         <!-- BENTO COCKPIT HEADER -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
             <!-- SISI KIRI: KONSOL OPERASIONAL & ACTION BAR (lg:col-span-8) -->
@@ -337,6 +383,19 @@ const filteredSubmissions = computed(() => {
                                 "{{ s.label?.aturan_pakai || '-' }}"
                             </div>
                         </div>
+
+                        <div v-if="!s.compounded_product || s.compounded_product.status === 'active'" class="pt-2 border-t border-slate-200/60 dark:border-border/60 flex items-center justify-between gap-2">
+                            <span class="text-[11px] text-muted-foreground">
+                                {{ s.compounded_product ? `Sisa Produk: ${s.compounded_product.qty_hasil} ${s.compounded_product.satuan || 'Paket'}` : 'Racikan aktif' }}
+                            </span>
+                            <button
+                                type="button"
+                                @click.stop="openWriteOffModal(s)"
+                                class="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer transition-colors"
+                            >
+                                Tarik &amp; Musnahkan (BAP)
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -355,5 +414,50 @@ const filteredSubmissions = computed(() => {
                 />
             </template>
         </div>
+
+        <Teleport to="body">
+            <div v-if="showWriteOffModal && selectedSubmission" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
+                <form @submit.prevent="submitWriteOff" class="w-full max-w-md bg-card rounded-lg shadow-lg border border-border overflow-hidden">
+                    <div class="px-5 py-4 border-b border-border bg-rose-50/50 dark:bg-rose-950/20 flex items-center justify-between">
+                        <div>
+                            <h3 class="text-sm font-semibold text-foreground">Pemusnahan Racikan Lewat BUD</h3>
+                            <p class="text-xs text-muted-foreground mt-0.5">{{ selectedSubmission.nama_racikan }}</p>
+                        </div>
+                        <button type="button" @click="showWriteOffModal = false" class="p-1 text-muted-foreground hover:text-foreground">✕</button>
+                    </div>
+                    <div class="p-5 space-y-3.5">
+                        <div>
+                            <label class="block text-xs font-semibold uppercase text-foreground mb-1">Saksi Pemusnahan</label>
+                            <select v-model="writeOffForm.witness_name" required class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm">
+                                <option value="Apoteker Kinanthi">Apoteker Kinanthi (Apt. Ika Kantiningtyas, S.Farm, CIPC)</option>
+                                <option value="Kasir Kinanthi">Kasir Kinanthi</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold uppercase text-foreground mb-1">Metode Pemusnahan</label>
+                            <select v-model="writeOffForm.destruction_method" required class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm">
+                                <option value="Dikeluarkan dari Kemasan & Dihancurkan">Dikeluarkan dari Kemasan &amp; Dihancurkan</option>
+                                <option value="Dibakar di Insinerator / Pihak Ketiga Berizin">Dibakar di Insinerator / Pihak Ketiga Berizin</option>
+                                <option value="Diencerkan & Dibuang sesuai Pengolahan Limbah Cair">Diencerkan &amp; Dibuang sesuai Pengolahan Limbah Cair</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold uppercase text-foreground mb-1">Alasan Pemusnahan</label>
+                            <input type="text" v-model="writeOffForm.reason" required class="w-full h-9 px-3 rounded-md border border-input bg-background text-sm" />
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold uppercase text-foreground mb-1">Catatan (Opsional)</label>
+                            <textarea v-model="writeOffForm.notes" rows="2" class="w-full p-2.5 rounded-md border border-input bg-background text-xs"></textarea>
+                        </div>
+                    </div>
+                    <div class="px-5 py-3.5 border-t border-border flex justify-end gap-2">
+                        <button type="button" @click="showWriteOffModal = false" class="h-9 px-4 rounded-md bg-secondary text-secondary-foreground text-xs font-semibold">Batal</button>
+                        <button type="submit" :disabled="writeOffForm.processing" class="h-9 px-4 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold">
+                            {{ writeOffForm.processing ? 'Memproses...' : 'Musnahkan & Buat BAP' }}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </Teleport>
     </div>
 </template>

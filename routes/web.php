@@ -99,6 +99,8 @@ Route::middleware(['auth', 'role:admin'])->prefix('control/admin')->name('contro
     Route::post('/inventory/distribution', [AdminInventoryController::class, 'processDistribution'])->name('inventory.distribution.process');
     Route::get('/returns', [AdminInventoryController::class, 'returns'])->name('returns.index');
     Route::post('/returns', [AdminInventoryController::class, 'storeReturn'])->name('returns.store');
+    Route::post('/returns/quarantine', [AdminInventoryController::class, 'quarantineBatch'])->name('returns.quarantine');
+    Route::post('/returns/destroy', [AdminInventoryController::class, 'destroyBatch'])->name('returns.destroy');
 
     // ─── LAPORAN & MONITORING ─────────────────────────────────
     Route::get('/reports/sales', [AdminReportController::class, 'salesReport'])->name('reports.sales');
@@ -120,8 +122,12 @@ Route::middleware(['auth', 'role:admin,apoteker'])->prefix('control/admin')->nam
     Route::get('/stock-opname/{id}', [AdminStockOpnameController::class, 'stockOpnameShow'])->name('stock-opname.show');
     Route::post('/stock-opname/{id}/adjust', [AdminStockOpnameController::class, 'stockOpnameAdjust'])->name('stock-opname.adjust');
 
+    // Export Berita Acara Pemusnahan (BAP) PDF (Admin & Apoteker)
+    Route::get('/returns/bap/{loss}/pdf', [AdminInventoryController::class, 'exportBapPdf'])->name('returns.bap-pdf');
+
     // Laporan Kartu Stok (Audit Aliran Barang - Format Standar Nuta Cloud / Apotek)
     Route::get('/reports/stock-card', [AdminReportController::class, 'stockCard'])->name('reports.stock-card');
+    Route::get('/reports/stock-card/export-pdf', [AdminReportController::class, 'exportStockCardPdf'])->name('reports.stock-card.export-pdf');
 
     // Laporan Ketersediaan Stok (Snapshot Fisik & Buffer Defekta Apotek)
     Route::get('/reports/stock-availability', [AdminReportController::class, 'stockAvailability'])->name('reports.stock-availability');
@@ -163,6 +169,7 @@ Route::middleware(['auth', 'role:apoteker'])->prefix('control/apoteker')->name('
 
     // BUD Tracker
     Route::get('/bud-tracker', [ApotekerCompoundingController::class, 'budTracker'])->name('bud-tracker');
+    Route::post('/bud-tracker/{submission}/destroy', [ApotekerCompoundingController::class, 'destroyExpiredCompounded'])->name('bud-tracker.destroy');
 
     // Prescriptions
     Route::get('/prescriptions', [ApotekerPrescriptionController::class, 'index'])->name('prescriptions.index');

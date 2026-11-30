@@ -107,12 +107,12 @@ class Medicine extends Model
 
     public function scopeSipnap($query)
     {
-        return $query->whereIn('classification', ['narkotika', 'psikotropika']);
+        return $query->whereIn('classification', ['narkotika', 'psikotropika', 'prekursor']);
     }
 
     public function recalculateStock(): void
     {
-        $stokAktifGudang = (float) $this->warehouseInventories()->sum('stock_on_hand');
+        $stokAktifGudang = (float) $this->warehouseInventories()->where('status', 'active')->sum('stock_on_hand');
 
         $stokKarantina = (float) $this->incomingStocks()
             ->whereDoesntHave('warehouseInventories')

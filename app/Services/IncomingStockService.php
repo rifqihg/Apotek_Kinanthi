@@ -22,7 +22,7 @@ class IncomingStockService
             $createdStocks = [];
 
             foreach ($data['items'] as $item) {
-                if (empty($item['medicine_id'])) {
+                if (!empty($item['is_new_medicine']) || empty($item['medicine_id'])) {
                     $categoryId = !empty($item['category_id']) ? (int) $item['category_id'] : null;
                     $kategoriName = $item['new_medicine_kategori'] ?? null;
                     if ($categoryId && empty($kategoriName)) {

@@ -4,6 +4,16 @@ import { Head, Link, useForm, router } from '@inertiajs/vue3';
 import axios from 'axios';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/Components/ui/table';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/Components/ui/alert-dialog';
 
 defineOptions({ layout: ControlLayout });
 
@@ -217,12 +227,21 @@ const openDetail = (item) => {
     showDetailModal.value = true;
 };
 
+const isDeleteDialogOpen = ref(false);
+const deleteTarget = ref(null);
+
 const destroyCounseling = (item) => {
-    if (confirm(`Hapus catatan konseling untuk pasien "${item.patient?.name}" tanggal ${item.counseling_date}?`)) {
-        router.delete(route('control.apoteker.counselings.destroy', item.id), {
-            preserveScroll: true
-        });
-    }
+    deleteTarget.value = item;
+    isDeleteDialogOpen.value = true;
+};
+
+const confirmDestroyCounseling = () => {
+    const item = deleteTarget.value;
+    isDeleteDialogOpen.value = false;
+    if (!item) return;
+    router.delete(route('control.apoteker.counselings.destroy', item.id), {
+        preserveScroll: true
+    });
 };
 
 const printRegister = () => {
@@ -811,6 +830,23 @@ const currentDateFormatted = computed(() => {
             </div>
         </div>
     </Teleport>
+
+    <AlertDialog v-model:open="isDeleteDialogOpen">
+        <AlertDialogContent class="sm:max-w-[420px] rounded-xl">
+            <AlertDialogHeader>
+                <AlertDialogTitle>Hapus Catatan Konseling?</AlertDialogTitle>
+                <AlertDialogDescription>
+                    Hapus catatan konseling untuk pasien "{{ deleteTarget?.patient?.name }}" tanggal {{ deleteTarget?.counseling_date }}?
+                </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter class="gap-2 sm:gap-0">
+                <AlertDialogCancel class="rounded-lg">Batal</AlertDialogCancel>
+                <AlertDialogAction class="bg-destructive hover:bg-destructive/90 text-white rounded-lg" @click="confirmDestroyCounseling">
+                    Ya, Hapus
+                </AlertDialogAction>
+            </AlertDialogFooter>
+        </AlertDialogContent>
+    </AlertDialog>
     </div>
 </template>
 

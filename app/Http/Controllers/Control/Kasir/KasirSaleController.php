@@ -15,6 +15,7 @@ use App\Models\Control\CompoundedProduct;
 use App\Models\Control\AuditTrail;
 use App\Models\Control\StockMutation;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -60,8 +61,31 @@ class KasirSaleController extends Controller
                 ->where('kasir_id', auth()->id())
                 ->whereBetween('created_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59'])
                 ->latest()
-                ->limit(100)
-                ->get(['id', 'kasir_id', 'prescription_id', 'sale_number', 'total_amount', 'discount_amount', 'paid_amount', 'change_amount', 'payment_method', 'status', 'created_at']),
+                ->paginate(15, ['id', 'kasir_id', 'prescription_id', 'sale_number', 'total_amount', 'discount_amount', 'paid_amount', 'change_amount', 'payment_method', 'status', 'created_at'], 'sales_page')
+                ->withQueryString(),
+
+            'shiftSummary' => function () use ($startDate, $endDate) {
+                $row = Sale::where('kasir_id', auth()->id())
+                    ->whereBetween('created_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59'])
+                    ->selectRaw("
+                        COALESCE(SUM(CASE WHEN status != 'cancelled' AND payment_method = 'tunai' THEN total_amount ELSE 0 END), 0) as total_tunai,
+                        COALESCE(SUM(CASE WHEN status != 'cancelled' AND payment_method != 'tunai' THEN total_amount ELSE 0 END), 0) as total_non_tunai,
+                        COUNT(CASE WHEN status != 'cancelled' THEN 1 END) as valid_count,
+                        COUNT(CASE WHEN status = 'cancelled' THEN 1 END) as cancelled_count
+                    ")
+                    ->first();
+
+                $tunai = (float) ($row->total_tunai ?? 0);
+                $nonTunai = (float) ($row->total_non_tunai ?? 0);
+
+                return [
+                    'totalTunai' => $tunai,
+                    'totalNonTunai' => $nonTunai,
+                    'totalOmzet' => $tunai + $nonTunai,
+                    'count' => (int) ($row->valid_count ?? 0),
+                    'cancelledCount' => (int) ($row->cancelled_count ?? 0),
+                ];
+            },
 
             'filters' => [
                 'start_date' => $startDate,
@@ -87,7 +111,54 @@ class KasirSaleController extends Controller
             return redirect()->route('control.kasir.queue')->with('error', 'Resep belum siap untuk diproses pembayaran.');
         }
 
-        return Inertia::render('Control/Kasir/Checkout', compact('prescription'));
+        $medicineIds = $prescription->prescriptionItems
+            ->where('item_type', 'obat_jadi')
+            ->pluck('medicine_id')
+            ->filter()
+            ->unique()
+            ->values();
+
+        $nearestByMedicine = $medicineIds->isNotEmpty()
+            ? WarehouseInventory::kasir(auth()->id())
+                ->active()
+                ->whereIn('medicine_id', $medicineIds)
+                ->where('stock_on_hand', '>', 0)
+                ->whereDate('expired_date', '>', now())
+                ->selectRaw('medicine_id, MIN(expired_date) as nearest_expired_date')
+                ->groupBy('medicine_id')
+                ->pluck('nearest_expired_date', 'medicine_id')
+            : collect();
+
+        $expiryWarnings = [];
+        foreach ($prescription->prescriptionItems as $pItem) {
+            if ($pItem->item_type === 'racikan') {
+                $cp = $pItem->compoundedProduct;
+                $budDate = $cp?->bud_date ? Carbon::parse($cp->bud_date) : null;
+                $daysLeft = $budDate ? Carbon::today()->diffInDays($budDate->copy()->startOfDay(), false) : null;
+                $isExpired = ($cp && $cp->status !== 'active') || ($budDate && $budDate->copy()->endOfDay()->lt(now()));
+                $expiryWarnings[$pItem->id] = [
+                    'expired_date' => $budDate?->format('Y-m-d'),
+                    'days_left' => $daysLeft,
+                    'is_expired' => $isExpired,
+                    'is_near_expired' => !$isExpired && $daysLeft !== null && $daysLeft <= 3,
+                ];
+            } else {
+                $rawEd = $nearestByMedicine->get($pItem->medicine_id);
+                $ed = $rawEd ? Carbon::parse($rawEd) : null;
+                $daysLeft = $ed ? Carbon::today()->diffInDays($ed->copy()->startOfDay(), false) : null;
+                $expiryWarnings[$pItem->id] = [
+                    'expired_date' => $ed?->format('Y-m-d'),
+                    'days_left' => $daysLeft,
+                    'is_expired' => false,
+                    'is_near_expired' => $daysLeft !== null && $daysLeft <= 30,
+                ];
+            }
+        }
+
+        return Inertia::render('Control/Kasir/Checkout', [
+            'prescription' => $prescription,
+            'expiryWarnings' => $expiryWarnings,
+        ]);
     }
 
     public function store(Request $request)
@@ -242,6 +313,7 @@ class KasirSaleController extends Controller
                     ->whereDate('warehouse_inventories.expired_date', '>', now());
             })
             ->selectRaw('SUM(warehouse_inventories.stock_on_hand) as stok_kasir')
+            ->selectRaw('MIN(warehouse_inventories.expired_date) as nearest_expired_date')
             ->selectRaw('COALESCE(NULLIF(medicines.selling_price, 0), (SELECT incoming_stocks.harga_jual_akhir FROM incoming_stocks WHERE incoming_stocks.medicine_id = medicines.id ORDER BY incoming_stocks.id DESC LIMIT 1), 0) as calculated_price')
             ->when($search, fn($q) => $q->where(fn($sub) => $sub->where('medicines.nama_obat', 'like', "%{$search}%")->orWhere('medicines.kode_obat', 'like', "%{$search}%")))
             ->groupBy([
@@ -256,25 +328,49 @@ class KasirSaleController extends Controller
             ])
             ->orderBy('medicines.nama_obat')
             ->get()
-            ->map(fn($med) => [
-                'id' => $med->id,
-                'classification' => $med->classification ?? 'bebas',
-                'nama_obat' => $med->nama_obat,
-                'kode_obat' => $med->kode_obat,
-                'satuan' => $med->satuan_stok ?: ($med->base_unit ?: 'Pcs'),
-                'selling_price' => (float) ($med->calculated_price > 0 ? $med->calculated_price : $med->selling_price),
-                'stok_kasir' => (float) $med->stok_kasir,
-                'foto_obat' => $med->foto_obat,
-            ]);
+            ->map(function ($med) {
+                $ed = $med->nearest_expired_date ? Carbon::parse($med->nearest_expired_date) : null;
+                $days = $ed ? Carbon::today()->diffInDays($ed->copy()->startOfDay(), false) : null;
+                return [
+                    'id' => $med->id,
+                    'classification' => $med->classification ?? 'bebas',
+                    'nama_obat' => $med->nama_obat,
+                    'kode_obat' => $med->kode_obat,
+                    'satuan' => $med->satuan_stok ?: ($med->base_unit ?: 'Pcs'),
+                    'selling_price' => (float) ($med->calculated_price > 0 ? $med->calculated_price : $med->selling_price),
+                    'stok_kasir' => (float) $med->stok_kasir,
+                    'foto_obat' => $med->foto_obat,
+                    'nearest_expired_date' => $ed?->format('Y-m-d'),
+                    'days_until_expired' => $days,
+                    'is_near_expired' => $days !== null && $days <= 30,
+                ];
+            });
 
-        $compoundedProducts = CompoundedProduct::select(['id', 'nama_produk', 'batch_no', 'harga_jual', 'qty_hasil', 'status', 'pricing_status'])
+        $compoundedProducts = CompoundedProduct::select(['id', 'nama_produk', 'batch_no', 'harga_jual', 'qty_hasil', 'satuan', 'bud_date', 'status', 'pricing_status'])
             ->where('status', 'active')
             ->where('pricing_status', 'priced')
+            ->where('qty_hasil', '>', 0)
             ->whereNotNull('harga_jual')
+            ->where(fn($q) => $q->whereNull('bud_date')->orWhereDate('bud_date', '>', now()))
             ->when($search, fn($q) => $q->where(fn($sub) => $sub->where('nama_produk', 'like', "%{$search}%")->orWhere('batch_no', 'like', "%{$search}%")))
             ->orderBy('nama_produk')
             ->limit(20)
-            ->get();
+            ->get()
+            ->map(function ($cp) {
+                $bud = $cp->bud_date ? Carbon::parse($cp->bud_date) : null;
+                $days = $bud ? Carbon::today()->diffInDays($bud->copy()->startOfDay(), false) : null;
+                return [
+                    'id' => $cp->id,
+                    'nama_produk' => $cp->nama_produk,
+                    'batch_no' => $cp->batch_no,
+                    'harga_jual' => (float) $cp->harga_jual,
+                    'qty_hasil' => (float) $cp->qty_hasil,
+                    'satuan' => $cp->satuan ?: 'Paket',
+                    'bud_date' => $bud?->format('Y-m-d'),
+                    'days_until_bud' => $days,
+                    'is_near_bud' => $days !== null && $days <= 3,
+                ];
+            });
 
         return inertia('Control/Kasir/OTC', [
             'medicines' => fn () => $medicines,
@@ -435,6 +531,13 @@ class KasirSaleController extends Controller
      */
     private function validateCompoundedItem(CompoundedProduct $product, float $qty): void
     {
+        if ($product->status !== 'active') {
+            abort(422, "Produk racikan '{$product->nama_produk}' sudah tidak aktif atau telah dimusnahkan.");
+        }
+        if ($product->bud_date && Carbon::parse($product->bud_date)->endOfDay()->lt(now())) {
+            $budFmt = Carbon::parse($product->bud_date)->format('d/m/Y');
+            abort(422, "Produk racikan '{$product->nama_produk}' sudah melewati Beyond Use Date ({$budFmt}) dan tidak boleh dijual.");
+        }
         if ($product->pricing_status === 'pending_price' || (float) $product->harga_jual <= 0) {
             abort(422, 'Item racikan belum divalidasi harganya oleh Admin.');
         }

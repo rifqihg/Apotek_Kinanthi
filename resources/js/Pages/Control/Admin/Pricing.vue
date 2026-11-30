@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue';
 import { Head, router } from '@inertiajs/vue3';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
+import PaginationBar from '@/Components/PaginationBar.vue';
 import { toast } from '@/Components/ui/toast';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/Components/ui/table';
 
@@ -39,6 +40,24 @@ const filteredCompoundedProducts = computed(() => {
     return list;
 });
 
+const compoundedPage = ref(1);
+const compoundedPerPage = 10;
+
+watch([compoundedSearchQuery, compoundedFilterStatus], () => {
+    compoundedPage.value = 1;
+});
+
+const compoundedTotalPages = computed(() => Math.ceil(filteredCompoundedProducts.value.length / compoundedPerPage) || 1);
+
+watch(compoundedTotalPages, (total) => {
+    if (compoundedPage.value > total) compoundedPage.value = total;
+});
+
+const paginatedCompoundedProducts = computed(() => {
+    const start = (compoundedPage.value - 1) * compoundedPerPage;
+    return filteredCompoundedProducts.value.slice(start, start + compoundedPerPage);
+});
+
 // Search & Filter State untuk Obat Jadi
 const searchQuery = ref('');
 const filterStatus = ref('all'); // 'all' | 'loss' | 'unpriced'
@@ -67,13 +86,17 @@ const filteredMedicines = computed(() => {
 
 // Pagination State (Client-side rendering optimization)
 const currentPage = ref(1);
-const perPage = ref(20);
+const perPage = ref(15);
 
 watch([searchQuery, filterStatus], () => {
     currentPage.value = 1;
 });
 
 const totalPages = computed(() => Math.ceil(filteredMedicines.value.length / perPage.value) || 1);
+
+watch(totalPages, (total) => {
+    if (currentPage.value > total) currentPage.value = total;
+});
 
 const paginatedMedicines = computed(() => {
     const start = (currentPage.value - 1) * perPage.value;
@@ -142,6 +165,7 @@ const submitMedicinePrices = () => {
     router.post(route('control.admin.pricing.medicine.set', selectedMedicine.value.id), priceForm.value, {
         preserveScroll: true,
         onSuccess: () => {
+            router.flushAll();
             closePriceModal();
         },
         onError: (errs) => {
@@ -190,6 +214,7 @@ const submitCompoundedPrice = () => {
     }, {
         preserveScroll: true,
         onSuccess: () => {
+            router.flushAll();
             product.temp_harga_jual = '';
             closeCompoundingModal();
         }
@@ -294,7 +319,7 @@ const calculateMargin = (product) => {
                             <TableRow v-if="filteredCompoundedProducts.length === 0">
                                 <TableCell colspan="7" class="py-8 px-3 text-center text-muted-foreground text-xs">Tidak ada data produk racikan yang sesuai filter.</TableCell>
                             </TableRow>
-                            <TableRow v-for="product in filteredCompoundedProducts" :key="product.id" class="h-10 border-b border-border/40 hover:bg-muted/30 transition-colors">
+                            <TableRow v-for="product in paginatedCompoundedProducts" :key="product.id" class="h-10 border-b border-border/40 hover:bg-muted/30 transition-colors">
                                 <TableCell class="py-2 px-3 align-middle break-words">
                                     <div class="flex flex-col">
                                         <span class="text-sm font-medium text-foreground leading-snug break-words">{{ product.nama_produk }}</span>
@@ -344,6 +369,14 @@ const calculateMargin = (product) => {
                         </TableBody>
                     </Table>
                     </div>
+                    <PaginationBar
+                        :current-page="compoundedPage"
+                        :total-pages="compoundedTotalPages"
+                        :total-items="filteredCompoundedProducts.length"
+                        :per-page="compoundedPerPage"
+                        item-label="racikan"
+                        @update:page="compoundedPage = $event"
+                    />
                 </div>
             </div>
 
@@ -558,32 +591,14 @@ const calculateMargin = (product) => {
                     </div>
 
                     <!-- PAGINATION TOOLBAR -->
-                    <div v-if="filteredMedicines.length > perPage" class="px-5 py-3 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3 bg-muted/30">
-                        <span class="text-xs text-muted-foreground font-medium">
-                            Menampilkan {{ (currentPage - 1) * perPage + 1 }} - {{ Math.min(currentPage * perPage, filteredMedicines.length) }} dari {{ filteredMedicines.length }} obat
-                        </span>
-                        <div class="flex items-center gap-1.5">
-                            <button 
-                                type="button" 
-                                @click="goToPage(currentPage - 1)" 
-                                :disabled="currentPage <= 1"
-                                class="h-8 min-w-[32px] px-2.5 flex items-center justify-center rounded-md text-xs font-medium transition-colors border bg-background border-input text-foreground hover:bg-accent disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
-                            >
-                                Sebelumnya
-                            </button>
-                            <span class="text-xs font-semibold text-foreground px-2">
-                                Halaman {{ currentPage }} dari {{ totalPages }}
-                            </span>
-                            <button 
-                                type="button" 
-                                @click="goToPage(currentPage + 1)" 
-                                :disabled="currentPage >= totalPages"
-                                class="h-8 min-w-[32px] px-2.5 flex items-center justify-center rounded-md text-xs font-medium transition-colors border bg-background border-input text-foreground hover:bg-accent disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
-                            >
-                                Selanjutnya
-                            </button>
-                        </div>
-                    </div>
+                    <PaginationBar
+                        :current-page="currentPage"
+                        :total-pages="totalPages"
+                        :total-items="filteredMedicines.length"
+                        :per-page="perPage"
+                        item-label="obat"
+                        @update:page="goToPage"
+                    />
                 </div>
             </div>
         </div>

@@ -2,6 +2,16 @@
 import ControlLayout from '@/Layouts/ControlLayout.vue';
 import { Head, Link, useForm, router } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/Components/ui/alert-dialog';
 
 defineOptions({ layout: ControlLayout });
 
@@ -54,7 +64,20 @@ function submit() {
     if (editing.value) form.put(route('control.admin.users.update', editing.value.id), { preserveScroll: true, onSuccess: () => showModal.value = false });
     else form.post(route('control.admin.users.store'), { preserveScroll: true, onSuccess: () => showModal.value = false });
 }
-function destroy(u) { if (confirm(`Hapus user "${u.name}"?`)) router.delete(route('control.admin.users.destroy', u.id), { preserveScroll: true }); }
+const isDeleteDialogOpen = ref(false);
+const deleteTarget = ref(null);
+
+function destroy(u) {
+    deleteTarget.value = u;
+    isDeleteDialogOpen.value = true;
+}
+
+function confirmDestroy() {
+    const u = deleteTarget.value;
+    isDeleteDialogOpen.value = false;
+    if (!u) return;
+    router.delete(route('control.admin.users.destroy', u.id), { preserveScroll: true });
+}
 </script>
 
 <template>
@@ -327,6 +350,23 @@ function destroy(u) { if (confirm(`Hapus user "${u.name}"?`)) router.delete(rout
             </div>
         </Transition>
     </Teleport>
+
+    <AlertDialog v-model:open="isDeleteDialogOpen">
+        <AlertDialogContent class="sm:max-w-[420px] rounded-xl">
+            <AlertDialogHeader>
+                <AlertDialogTitle>Hapus Akun Pengguna?</AlertDialogTitle>
+                <AlertDialogDescription>
+                    Hapus akun user "{{ deleteTarget?.name }}"?
+                </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter class="gap-2 sm:gap-0">
+                <AlertDialogCancel class="rounded-lg">Batal</AlertDialogCancel>
+                <AlertDialogAction class="bg-destructive hover:bg-destructive/90 text-white rounded-lg" @click="confirmDestroy">
+                    Ya, Hapus
+                </AlertDialogAction>
+            </AlertDialogFooter>
+        </AlertDialogContent>
+    </AlertDialog>
 </template>
 
 <style scoped>

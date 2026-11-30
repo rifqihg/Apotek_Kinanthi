@@ -2,6 +2,7 @@
 import { Head, router } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
+import PaginationBar from '@/Components/PaginationBar.vue';
 import { useSmartSync } from '@/Composables/useSmartSync';
 
 defineOptions({ layout: ControlLayout });
@@ -59,6 +60,33 @@ const filteredMedicines = computed(() => {
         (m.kode_obat && m.kode_obat.toLowerCase().includes(q)) ||
         (m.kategori && m.kategori.toLowerCase().includes(q))
     );
+});
+
+const rmPage = ref(1);
+const medPage = ref(1);
+const perPage = 12;
+
+watch(search, () => {
+    rmPage.value = 1;
+    medPage.value = 1;
+});
+
+const rmTotalPages = computed(() => Math.ceil(filteredRawMaterials.value.length / perPage) || 1);
+watch(rmTotalPages, (total) => {
+    if (rmPage.value > total) rmPage.value = total;
+});
+const paginatedRawMaterials = computed(() => {
+    const start = (rmPage.value - 1) * perPage;
+    return filteredRawMaterials.value.slice(start, start + perPage);
+});
+
+const medTotalPages = computed(() => Math.ceil(filteredMedicines.value.length / perPage) || 1);
+watch(medTotalPages, (total) => {
+    if (medPage.value > total) medPage.value = total;
+});
+const paginatedMedicines = computed(() => {
+    const start = (medPage.value - 1) * perPage;
+    return filteredMedicines.value.slice(start, start + perPage);
 });
 
 const isExpired = (d) => !!d && new Date(d) < new Date();
@@ -226,7 +254,7 @@ const stats = computed(() => {
             </div>
 
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-                <details v-for="rm in filteredRawMaterials" :key="rm.id" class="group bg-card border border-border rounded-md shadow-sm overflow-hidden transition-colors">
+                <details v-for="rm in paginatedRawMaterials" :key="rm.id" class="group bg-card border border-border rounded-md shadow-sm overflow-hidden transition-colors">
                     <!-- Header Card -->
                     <summary class="px-5 py-3 border-b border-border bg-slate-50 dark:bg-muted/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer list-none select-none hover:bg-slate-100 dark:hover:bg-muted/40 transition-colors [&::-webkit-details-marker]:hidden">
                         <div class="flex items-center gap-4">
@@ -289,6 +317,16 @@ const stats = computed(() => {
                     </div>
                 </details>
             </div>
+            <div v-if="rmTotalPages > 1" class="rounded-lg border border-border bg-card overflow-hidden shadow-2xs">
+                <PaginationBar
+                    :current-page="rmPage"
+                    :total-pages="rmTotalPages"
+                    :total-items="filteredRawMaterials.length"
+                    :per-page="perPage"
+                    item-label="bahan baku"
+                    @update:page="rmPage = $event"
+                />
+            </div>
         </div>
 
         <!-- TAB 2: MEDICINES (OBAT JADI) -->
@@ -302,7 +340,7 @@ const stats = computed(() => {
             </div>
 
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-                <details v-for="med in filteredMedicines" :key="med.id" class="group bg-card border border-border rounded-md shadow-sm overflow-hidden transition-colors">
+                <details v-for="med in paginatedMedicines" :key="med.id" class="group bg-card border border-border rounded-md shadow-sm overflow-hidden transition-colors">
                     <!-- Header Card -->
                     <summary class="px-5 py-3 border-b border-border bg-slate-50 dark:bg-muted/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer list-none select-none hover:bg-slate-100 dark:hover:bg-muted/40 transition-colors [&::-webkit-details-marker]:hidden">
                         <div class="flex items-center gap-4">
@@ -371,6 +409,16 @@ const stats = computed(() => {
                         </div>
                     </div>
                 </details>
+            </div>
+            <div v-if="medTotalPages > 1" class="rounded-lg border border-border bg-card overflow-hidden shadow-2xs">
+                <PaginationBar
+                    :current-page="medPage"
+                    :total-pages="medTotalPages"
+                    :total-items="filteredMedicines.length"
+                    :per-page="perPage"
+                    item-label="obat jadi"
+                    @update:page="medPage = $event"
+                />
             </div>
         </div>
     </div>

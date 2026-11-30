@@ -376,33 +376,33 @@ onUnmounted(() => {
             <!-- Accordion Body (Table) -->
             <div v-show="openAccordions[group.faktur_no]" class="border-t border-border bg-muted/20">
                 <div class="w-full overflow-x-auto custom-scrollbar">
-                    <Table class="w-full min-w-[1000px]">
+                    <Table class="w-full">
                         <TableHeader>
                             <TableRow class="h-10 border-b border-border/60 hover:bg-transparent">
-                                <TableHead class="min-w-[240px] py-2 px-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-left whitespace-nowrap">Nama Obat</TableHead>
-                                <TableHead class="min-w-[120px] py-2 px-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-center whitespace-nowrap">Batch</TableHead>
-                                <TableHead class="min-w-[120px] py-2 px-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-center whitespace-nowrap">Exp Date</TableHead>
-                                <TableHead class="min-w-[140px] py-2 pl-5 pr-1 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-center whitespace-nowrap">Jumlah Barang (Qty)</TableHead>
-                                <TableHead class="min-w-[140px] py-2 px-3 pr-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-right tabular-nums whitespace-nowrap">Harga Beli</TableHead>
-                                <TableHead class="min-w-[90px] py-2 px-3 pr-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-right whitespace-nowrap">Disc (%)</TableHead>
-                                <TableHead class="min-w-[150px] py-2 px-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-right tabular-nums whitespace-nowrap">Jumlah Harga</TableHead>
+                                <TableHead class="w-[30%] py-2 px-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-left whitespace-nowrap">Nama Obat</TableHead>
+                                <TableHead class="py-2 px-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-center whitespace-nowrap">Batch</TableHead>
+                                <TableHead class="py-2 px-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-center whitespace-nowrap">Exp Date</TableHead>
+                                <TableHead class="py-2 px-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-center whitespace-nowrap">Qty</TableHead>
+                                <TableHead class="py-2 px-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-right tabular-nums whitespace-nowrap">Harga Beli</TableHead>
+                                <TableHead class="py-2 px-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-right whitespace-nowrap">Disc (%)</TableHead>
+                                <TableHead class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-right tabular-nums whitespace-nowrap">Jumlah Harga</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
                             <TableRow v-for="item in group.items" :key="item.id" class="h-10 border-b border-border/40 hover:bg-muted/30 transition-colors">
-                                <TableCell class="py-2.5 px-3 align-middle overflow-hidden">
+                                <TableCell class="py-2.5 px-3 align-middle">
                                     <div class="flex flex-col min-w-0">
-                                        <span class="text-sm font-medium text-foreground leading-tight truncate">{{ item.medicine?.nama_obat }}</span>
+                                        <span class="text-sm font-medium text-foreground leading-snug whitespace-normal break-words">{{ item.medicine?.nama_obat }}</span>
                                         <span class="text-xs text-muted-foreground leading-tight mt-0.5">{{ item.satuan_input }}</span>
                                     </div>
                                 </TableCell>
-                                <TableCell class="py-2.5 px-3 align-middle text-center overflow-hidden">
-                                    <span class="text-sm font-medium text-foreground tracking-tight truncate block text-center">{{ item.batch_no }}</span>
+                                <TableCell class="py-2.5 px-2.5 align-middle text-center whitespace-nowrap">
+                                    <span class="text-sm font-medium text-foreground tracking-tight tabular-nums">{{ item.batch_no }}</span>
                                 </TableCell>
-                                <TableCell class="py-2.5 px-3 align-middle text-center">
-                                    <span class="text-sm font-medium text-foreground tabular-nums block text-center">{{ new Date(item.expired_date).toLocaleDateString('id-ID', {day: '2-digit', month: 'short', year: 'numeric'}) }}</span>
+                                <TableCell class="py-2.5 px-2.5 align-middle text-center whitespace-nowrap">
+                                    <span class="text-sm font-medium text-foreground tabular-nums">{{ new Date(item.expired_date).toLocaleDateString('id-ID', {day: '2-digit', month: 'short', year: 'numeric'}) }}</span>
                                 </TableCell>
-                                <TableCell class="py-2.5 pl-5 pr-1 align-middle text-center">
+                                <TableCell class="py-2.5 px-2.5 align-middle text-center whitespace-nowrap">
                                     <div class="flex items-center justify-center">
                                         <div class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border border-border/80 bg-muted/40 text-xs font-medium text-foreground">
                                             <span class="font-semibold tabular-nums text-foreground">{{ item.qty_masuk }}</span>
@@ -410,14 +410,14 @@ onUnmounted(() => {
                                         </div>
                                     </div>
                                 </TableCell>
-                                <TableCell class="py-2.5 px-3 pr-4 align-middle text-right">
-                                    <span class="text-sm font-medium tabular-nums text-foreground block">Rp {{ Number(item.harga_beli_satuan).toLocaleString('id-ID') }}</span>
+                                <TableCell class="py-2.5 px-2.5 align-middle text-right whitespace-nowrap">
+                                    <span class="text-sm font-medium tabular-nums text-foreground">Rp {{ Number(item.harga_beli_satuan).toLocaleString('id-ID') }}</span>
                                 </TableCell>
-                                <TableCell class="py-2.5 px-3 pr-4 align-middle text-right">
-                                    <span class="text-sm font-medium tabular-nums text-foreground block">{{ Number(item.diskon_persen) }}%</span>
+                                <TableCell class="py-2.5 px-2.5 align-middle text-right whitespace-nowrap">
+                                    <span class="text-sm font-medium tabular-nums text-foreground">{{ Number(item.diskon_persen) }}%</span>
                                 </TableCell>
-                                <TableCell class="py-2.5 px-3 align-middle text-right">
-                                    <span class="text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400 block">Rp {{ Number(item.jumlah_harga).toLocaleString('id-ID') }}</span>
+                                <TableCell class="py-2.5 px-3 align-middle text-right whitespace-nowrap">
+                                    <span class="text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">Rp {{ Number(item.jumlah_harga).toLocaleString('id-ID') }}</span>
                                 </TableCell>
                             </TableRow>
                         </TableBody>

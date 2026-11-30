@@ -1,7 +1,19 @@
 <script setup>
 import { Head, Link, router } from '@inertiajs/vue3';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
-import { ref } from 'vue';
+import PaginationBar from '@/Components/PaginationBar.vue';
+import { ref, computed } from 'vue';
+import { toast } from '@/Components/ui/toast';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/Components/ui/alert-dialog';
 
 defineOptions({ layout: ControlLayout });
 
@@ -92,6 +104,14 @@ const itemsList = ref(
     })
 );
 
+const currentPage = ref(1);
+const perPage = 15;
+const totalPages = computed(() => Math.ceil(itemsList.value.length / perPage) || 1);
+const paginatedItems = computed(() => {
+    const start = (currentPage.value - 1) * perPage;
+    return itemsList.value.slice(start, start + perPage);
+});
+
 const onRowInput = (row) => {
     const pkg = getPackaging(row.raw_item);
     const qBig = (pkg.hasBig ? Number(row.qty_besar) || 0 : 0) * pkg.rBig;
@@ -121,26 +141,37 @@ const saveDraft = () => {
     });
 };
 
+const isFinalizeDialogOpen = ref(false);
+
 const finalizeOpname = () => {
     const unreasoned = itemsList.value.filter(r => Math.abs(r.difference) > 0.001 && !r.reason);
     if (unreasoned.length > 0) {
-        alert('Terdapat item dengan selisih fisik yang belum memiliki alasan selisih. Silakan pilih alasan selisih terlebih dahulu.');
+        const firstIdx = itemsList.value.indexOf(unreasoned[0]);
+        if (firstIdx >= 0) {
+            currentPage.value = Math.floor(firstIdx / perPage) + 1;
+        }
+        toast.warning('Alasan Selisih Wajib Diisi', {
+            description: 'Terdapat item dengan selisih fisik yang belum memiliki alasan selisih. Silakan pilih alasan selisih terlebih dahulu.',
+        });
         return;
     }
-    if (confirm('Anda yakin ingin memfinalisasi opname ini dan menyesuaikan stok aktual di sistem? Tindakan ini akan memperbarui saldo inventori gudang dan tidak dapat dibatalkan.')) {
-        isFinalizing.value = true;
-        router.post(route('control.admin.stock-opname.adjust', props.opname.id), {
-            action: 'finalize',
-            items: itemsList.value.map(row => ({
-                id: row.id,
-                physical_stock: row.physical_stock,
-                reason: row.reason,
-            }))
-        }, {
-            preserveScroll: true,
-            onFinish: () => { isFinalizing.value = false; }
-        });
-    }
+    isFinalizeDialogOpen.value = true;
+};
+
+const confirmFinalizeOpname = () => {
+    isFinalizeDialogOpen.value = false;
+    isFinalizing.value = true;
+    router.post(route('control.admin.stock-opname.adjust', props.opname.id), {
+        action: 'finalize',
+        items: itemsList.value.map(row => ({
+            id: row.id,
+            physical_stock: row.physical_stock,
+            reason: row.reason,
+        }))
+    }, {
+        preserveScroll: true,
+        onFinish: () => { isFinalizing.value = false; }
+    });
 };
 </script>
 
@@ -202,8 +233,9 @@ const finalizeOpname = () => {
         </div>
 
         <!-- Detail Items Table -->
-        <div class="bg-card rounded-lg border border-border shadow-sm overflow-x-auto">
-            <table class="w-full text-left border-collapse min-w-[1190px]">
+        <div class="bg-card rounded-lg border border-border shadow-sm overflow-hidden">
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse min-w-[1190px]">
                 <thead>
                     <tr class="bg-muted/50 border-b border-border h-10">
                         <th class="py-2 px-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-left min-w-[220px] whitespace-nowrap">Nama Item</th>
@@ -220,7 +252,7 @@ const finalizeOpname = () => {
                             Tidak ada item dalam lembar kerja opname ini.
                         </td>
                     </tr>
-                    <tr v-for="row in itemsList" :key="row.id" class="hover:bg-muted/30 transition-colors">
+                    <tr v-for="row in paginatedItems" :key="row.id" class="hover:bg-muted/30 transition-colors">
                         <!-- Item Name & Type -->
                         <td class="py-2.5 px-3 align-middle">
                             <div class="flex flex-col gap-0.5">
@@ -360,6 +392,32 @@ const finalizeOpname = () => {
                     </tr>
                 </tbody>
             </table>
+            </div>
+            <PaginationBar
+                :current-page="currentPage"
+                :total-pages="totalPages"
+                :total-items="itemsList.length"
+                :per-page="perPage"
+                item-label="item opname"
+                @update:page="currentPage = $event"
+            />
         </div>
+
+        <AlertDialog v-model:open="isFinalizeDialogOpen">
+            <AlertDialogContent class="sm:max-w-[440px] rounded-xl">
+                <AlertDialogHeader>
+                    <AlertDialogTitle>Finalisasi Stock Opname?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                        Anda yakin ingin memfinalisasi opname ini dan menyesuaikan stok aktual di sistem? Tindakan ini akan memperbarui saldo inventori gudang dan tidak dapat dibatalkan.
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter class="gap-2 sm:gap-0">
+                    <AlertDialogCancel class="rounded-lg">Batal</AlertDialogCancel>
+                    <AlertDialogAction class="bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg" @click="confirmFinalizeOpname">
+                        Ya, Finalisasi &amp; Sesuaikan
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
     </div>
 </template>

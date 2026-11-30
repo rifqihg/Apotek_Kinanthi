@@ -14,15 +14,23 @@ class InventoryLoss extends Model
         'compounded_product_id',
         'warehouse_inventory_id',
         'raw_material_stock_id',
+        'bap_number',
+        'batch_no',
+        'expired_date',
         'qty_lost',
+        'unit',
         'tipe_loss',
         'status',
         'reason',
+        'destruction_method',
+        'witness_name',
+        'notes',
         'user_id',
     ];
 
     protected $casts = [
         'qty_lost' => 'decimal:2',
+        'expired_date' => 'date',
     ];
 
     public function user(): BelongsTo
@@ -58,5 +66,23 @@ class InventoryLoss extends Model
     public function getItemNameAttribute(): string
     {
         return $this->medicine?->nama_obat ?? $this->compoundedProduct?->nama_produk ?? $this->rawMaterial?->nama_bahan ?? 'Unknown';
+    }
+
+    /**
+     * Generate a sequential daily BAP number inside an active DB transaction.
+     */
+    public static function generateBapNumber(): string
+    {
+        $prefix = 'BAP-' . now()->format('Ymd') . '-';
+        $seq = self::whereDate('created_at', today())
+            ->whereNotNull('bap_number')
+            ->lockForUpdate()
+            ->count() + 1;
+
+        while (self::where('bap_number', $prefix . str_pad((string) $seq, 4, '0', STR_PAD_LEFT))->exists()) {
+            $seq++;
+        }
+
+        return $prefix . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
     }
 }

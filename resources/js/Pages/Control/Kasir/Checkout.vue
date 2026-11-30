@@ -8,6 +8,10 @@ defineOptions({ layout: ControlLayout });
 
 const props = defineProps({
     prescription: Object,
+    expiryWarnings: {
+        type: Object,
+        default: () => ({}),
+    },
 });
 
 const page = usePage();
@@ -34,6 +38,12 @@ const form = useForm({
 
 const hasInvalidPrice = computed(() => form.items.some(i => i.item_type === 'racikan' && (!i.unit_price || Number(i.unit_price) <= 0)));
 
+const hasExpiredItem = computed(() =>
+    form.items.some(i => props.expiryWarnings?.[i.prescription_item_id]?.is_expired)
+);
+
+const getItemWarning = (itemId) => props.expiryWarnings?.[itemId] || null;
+
 const subtotalAmount = computed(() => form.items.reduce((sum, item) => sum + ((Number(item.unit_price) || 0) * item.quantity), 0));
 
 const discountAmount = computed(() => {
@@ -45,7 +55,7 @@ const finalTotalAmount = computed(() => Math.max(0, subtotalAmount.value - disco
 
 const changeAmount = computed(() => Math.max(0, (Number(form.paid_amount) || 0) - finalTotalAmount.value));
 
-const isPaidValid = computed(() => (Number(form.paid_amount) || 0) >= finalTotalAmount.value && finalTotalAmount.value >= 0 && !hasInvalidPrice.value);
+const isPaidValid = computed(() => (Number(form.paid_amount) || 0) >= finalTotalAmount.value && finalTotalAmount.value >= 0 && !hasInvalidPrice.value && !hasExpiredItem.value);
 
 const formatRupiah = (n) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(n || 0);
 
@@ -87,6 +97,10 @@ const submit = () => {
                     </div>
                 </div>
 
+                <div v-if="hasExpiredItem" class="mb-4 p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 font-medium">
+                    Transaksi diblokir: terdapat item racikan yang telah melewati Beyond Use Date (BUD) atau berstatus dimusnahkan. Koordinasikan dengan Apoteker untuk penarikan.
+                </div>
+
                 <div class="overflow-x-auto">
                     <table class="w-full text-left border-collapse text-sm min-w-[700px]">
                         <thead class="bg-muted/50 border-b border-border">
@@ -101,7 +115,19 @@ const submit = () => {
                         <tbody class="divide-y divide-border">
                             <tr v-for="(item, idx) in form.items" :key="item.prescription_item_id" class="hover:bg-muted/50 transition-colors">
                                 <td class="px-4 py-3">
-                                    <span class="font-semibold text-foreground">{{ item.name }}</span>
+                                    <span class="font-semibold text-foreground block">{{ item.name }}</span>
+                                    <span
+                                        v-if="getItemWarning(item.prescription_item_id)?.is_expired"
+                                        class="inline-block mt-1 px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold border border-rose-200 dark:border-rose-800"
+                                    >
+                                        Lewat BUD ({{ getItemWarning(item.prescription_item_id).expired_date ? new Date(getItemWarning(item.prescription_item_id).expired_date).toLocaleDateString('id-ID') : '-' }})
+                                    </span>
+                                    <span
+                                        v-else-if="getItemWarning(item.prescription_item_id)?.is_near_expired"
+                                        class="inline-block mt-1 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-semibold border border-amber-200 dark:border-amber-800"
+                                    >
+                                        Peringatan ED/BUD Dekat ({{ getItemWarning(item.prescription_item_id).days_left }} hari lagi)
+                                    </span>
                                 </td>
                                 <td class="px-4 py-3 text-center">
                                     <span class="uppercase font-medium text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded-md">
@@ -183,6 +209,7 @@ const submit = () => {
                 <div class="mt-6">
                     <button type="submit" :disabled="form.processing || !isPaidValid" class="w-full h-10 px-4 rounded-md text-white font-medium text-sm transition-colors shadow-sm flex items-center justify-center gap-1.5" :class="isPaidValid ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-muted text-muted-foreground cursor-not-allowed shadow-none'">
                         <span v-if="form.processing">Memproses Transaksi...</span>
+                        <span v-else-if="hasExpiredItem">Item Melewati Batas BUD / Kadaluarsa</span>
                         <span v-else-if="hasInvalidPrice">Harga Racikan Belum Divalidasi</span>
                         <span v-else>Konfirmasi Pembayaran</span>
                     </button>

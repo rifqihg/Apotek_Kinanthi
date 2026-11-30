@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import { Head, Link, useForm, router } from '@inertiajs/vue3';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
+import PaginationBar from '@/Components/PaginationBar.vue';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/Components/ui/table';
 import { Badge } from '@/Components/ui/badge';
 import { Button } from '@/Components/ui/button';
@@ -421,6 +422,12 @@ const getTypeBadgeClass = (type) => {
                     </TableBody>
                 </Table>
             </div>
+            <PaginationBar
+                mode="server"
+                :paginator="categories"
+                :only="['categories', 'filters']"
+                item-label="kategori"
+            />
         </div>
 
         <!-- ═══ MODAL FORM CREATE / EDIT KATEGORI ═══ -->

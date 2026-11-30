@@ -18,7 +18,8 @@ class ApotekerPrescriptionController extends Controller
     {
         $search = $request->query('search');
         $status = $request->query('status');
-        $date = $request->query('date');
+        $startDate = $request->query('start_date');
+        $endDate = $request->query('end_date');
 
         $query = Prescription::select([
             'id', 'prescription_number', 'patient_id', 'doctor_name', 
@@ -37,8 +38,11 @@ class ApotekerPrescriptionController extends Controller
             $query->whereNotIn('status', ['selesai', 'batal']);
         }
 
-        if ($request->filled('date')) {
-            $query->whereDate('created_at', $date);
+        if ($request->filled('start_date')) {
+            $query->whereDate('prescription_date', '>=', $startDate);
+        }
+        if ($request->filled('end_date')) {
+            $query->whereDate('prescription_date', '<=', $endDate);
         }
 
         if ($request->filled('search')) {
@@ -60,7 +64,8 @@ class ApotekerPrescriptionController extends Controller
             'filters' => [
                 'search' => $search,
                 'status' => $status,
-                'date' => $date,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
             ],
         ]);
     }

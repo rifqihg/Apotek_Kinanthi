@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
+import PaginationBar from '@/Components/PaginationBar.vue';
 import { useDebounceFn } from '@vueuse/core';
 import { useSmartSync } from '@/Composables/useSmartSync';
 
@@ -13,12 +14,13 @@ const formatTime = (d) => d ? new Intl.DateTimeFormat('id-ID', { hour: '2-digit'
 const props = defineProps({
     prescriptions: [Object, Array],
     sales: [Object, Array],
+    shiftSummary: { type: Object, default: null },
     filters: { type: Object, default: () => ({}) },
 });
 
 // Sinkronisasi antrean live: reload resep & penjualan setiap 10 detik atau seketika saat kasir membuka tab
 useSmartSync({
-    only: ['prescriptions', 'sales'],
+    only: ['prescriptions', 'sales', 'shiftSummary'],
     interval: 10000,
     throttle: 3000
 });
@@ -47,12 +49,13 @@ const applyDateFilter = () => {
         start_date: startDate.value || undefined,
         end_date: endDate.value || undefined,
         search: search.value || undefined,
+        sales_page: 1,
     }, {
         preserveState: true,
         preserveScroll: true,
         replace: true,
         showProgress: false,
-        only: ['sales', 'filters'],
+        only: ['sales', 'shiftSummary', 'filters'],
     });
 };
 
@@ -106,6 +109,9 @@ const getUsiaResep = (d) => Math.floor(Math.abs(new Date().setHours(0,0,0,0) - n
 
 // Kalkulasi Rekap Shift Kasir (X-Report)
 const shiftSummary = computed(() => {
+    if (props.shiftSummary) {
+        return props.shiftSummary;
+    }
     const list = activeSales.value || [];
     const validSales = list.filter(s => s.status !== 'cancelled');
     const cancelledSales = list.filter(s => s.status === 'cancelled');
@@ -541,6 +547,13 @@ const submitVoid = () => {
                     </tbody>
                 </table>
             </div>
+            <PaginationBar
+                mode="server"
+                :paginator="sales"
+                :only="['sales', 'shiftSummary']"
+                item-label="transaksi"
+                class="no-print"
+            />
         </section>
 
         <!-- Modal Otorisasi Void Admin -->

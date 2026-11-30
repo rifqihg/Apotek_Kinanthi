@@ -293,7 +293,7 @@ class AdminProcurementController extends Controller
                 } else {
                     $items[$i]['is_new_medicine'] = false;
                 }
-                if (empty($items[$i]['medicine_id'])) {
+                if ($items[$i]['is_new_medicine'] || empty($items[$i]['medicine_id'])) {
                     $items[$i]['medicine_id'] = null;
                 }
                 if (isset($item['no_multi_unit'])) {
@@ -395,6 +395,11 @@ class AdminProcurementController extends Controller
             'items.*.qty_masuk'         => 'required|integer|min:1',
             'items.*.harga_beli_satuan' => 'required|numeric|min:0',
             'items.*.diskon_persen'     => 'nullable|numeric|min:0|max:100',
+            'items.*.satuan_input'           => 'nullable|string|max:50',
+            'items.*.mid_unit'               => 'nullable|string|max:50',
+            'items.*.mid_to_big_ratio'       => 'nullable|integer|min:1',
+            'items.*.small_to_mid_ratio'     => 'nullable|integer|min:1',
+            'items.*.unit_conversion_factor' => 'nullable|integer|min:1',
         ]);
 
         return DB::transaction(function () use ($validated, $request) {
@@ -427,6 +432,21 @@ class AdminProcurementController extends Controller
                 $oldMedicineId = (int) $stock->medicine_id;
                 $isNewMed = filter_var($itemData['is_new_medicine'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
+                $newSatuanInput = isset($itemData['satuan_input']) && trim($itemData['satuan_input']) !== ''
+                    ? trim($itemData['satuan_input'])
+                    : ($stock->satuan_input ?: 'Box');
+                $newMidUnit = array_key_exists('mid_unit', $itemData) && trim((string) $itemData['mid_unit']) !== ''
+                    ? trim((string) $itemData['mid_unit'])
+                    : null;
+                $newMidToBig = max(1, (int) ($itemData['mid_to_big_ratio'] ?? ($stock->mid_to_big_ratio ?: 1)));
+                $newSmallToMid = max(1, (int) ($itemData['small_to_mid_ratio'] ?? ($stock->small_to_mid_ratio ?: 1)));
+                $computedFactor = $newMidUnit ? ($newMidToBig * $newSmallToMid) : $newSmallToMid;
+                $newFactor = max(1, (int) ($itemData['unit_conversion_factor'] ?? $computedFactor ?: ($stock->unit_conversion_factor ?: 1)));
+
+                $packagingChanged = $newSatuanInput !== ($stock->satuan_input ?: 'Box')
+                    || ($newMidUnit ?: null) !== ($stock->mid_unit ?: null)
+                    || $newFactor !== (int) ($stock->unit_conversion_factor ?: 1);
+
                 if ($isNewMed) {
                     $newMedName = trim($itemData['new_medicine_name'] ?? '');
                     if (!$newMedName) {
@@ -439,10 +459,10 @@ class AdminProcurementController extends Controller
                     } else {
                         $createdMed = Medicine::create([
                             'nama_obat'       => $newMedName,
-                            'satuan_besar'    => $stock->satuan_input ?? 'Box',
-                            'satuan_menengah' => $stock->mid_unit ?? null,
+                            'satuan_besar'    => $newSatuanInput,
+                            'satuan_menengah' => $newMidUnit,
                             'satuan_stok'     => $stock->medicine?->satuan_stok ?? 'Strip',
-                            'rasio_konversi'  => $stock->unit_conversion_factor ?? 1,
+                            'rasio_konversi'  => $newFactor,
                             'threshold_min'   => 10,
                             'stok_total'      => 0,
                             'status'          => 'active',
@@ -505,8 +525,28 @@ class AdminProcurementController extends Controller
                     $affectedMedicineIds->push($newMedicineId);
                 }
 
+                // Handle perubahan kemasan hanya jika stok masih utuh di gudang (belum masuk ke kasir / retur)
+                if ($packagingChanged) {
+                    $hasMovedToCashier = WarehouseInventory::where('incoming_stock_id', $stock->id)
+                        ->where('location_type', 'kasir')
+                        ->where('stock_on_hand', '>', 0)
+                        ->exists();
+                    $hasReturn = $stock->returnForm()->exists();
+
+                    if ($hasMovedToCashier || $hasReturn || ($wi && $wi->stock_on_hand < (int) $stock->qty_converted)) {
+                        $medName = $stock->medicine?->nama_obat ?? 'Obat';
+                        return redirect()->back()->with('error', "Kemasan {$medName} tidak dapat diubah karena stok sudah masuk ke kasir, berkurang, atau diretur.");
+                    }
+
+                    $stock->satuan_input = $newSatuanInput;
+                    $stock->mid_unit = $newMidUnit;
+                    $stock->mid_to_big_ratio = $newMidToBig;
+                    $stock->small_to_mid_ratio = $newSmallToMid;
+                    $stock->unit_conversion_factor = $newFactor;
+                }
+
                 // Hitung selisih kuantitas konversi
-                $factor = (int) ($stock->unit_conversion_factor ?: 1);
+                $factor = $packagingChanged ? $newFactor : (int) ($stock->unit_conversion_factor ?: 1);
                 $oldQtyConverted = (int) $stock->qty_converted;
                 $newQtyConverted = $newQtyMasuk * $factor;
                 $deltaQty = $newQtyConverted - $oldQtyConverted;
@@ -520,7 +560,7 @@ class AdminProcurementController extends Controller
                             return redirect()->back()->with('error', "Kuantitas {$medName} tidak dapat dikurangi. Sisa stok di gudang hanya {$wi->stock_on_hand} {$unit} karena sebagian stok telah terdistribusi ke kasir atau terjual.");
                         }
 
-                        $wi->setMutationContext('adjustment', null, "Koreksi Qty Faktur {$newFakturNo}");
+                        $wi->setMutationContext('adjustment', null, $packagingChanged ? "Koreksi Kemasan/Qty Faktur {$newFakturNo}" : "Koreksi Qty Faktur {$newFakturNo}");
                         $wi->stock_on_hand += $deltaQty;
                     }
                     $stock->qty_masuk = $newQtyMasuk;

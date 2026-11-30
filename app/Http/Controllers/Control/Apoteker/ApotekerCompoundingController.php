@@ -10,6 +10,7 @@ use App\Models\Control\CompoundingFormula;
 use App\Models\Control\CompoundingLabel;
 use App\Models\Control\CompoundingStockDeduction;
 use App\Models\Control\CompoundingSubmission;
+use App\Models\Control\InventoryLoss;
 use App\Models\Control\Medicine;
 use App\Models\Control\RawMaterial;
 use App\Models\Control\RawMaterialStock;
@@ -531,6 +532,7 @@ class ApotekerCompoundingController extends Controller
         $activeCompounding = CompoundingSubmission::select(['id', 'nama_racikan', 'user_id', 'status', 'target_unit', 'created_at'])
             ->with([
                 'label:id,compounding_id,tanggal_racik,bud_hari,tanggal_kadaluarsa_bud,aturan_pakai,nama_pasien',
+                'compoundedProduct:id,compounding_submission_id,nama_produk,batch_no,qty_hasil,satuan,bud_date,status',
                 'user:id,name'
             ])
             ->whereHas('label', function ($q) {
@@ -538,11 +540,68 @@ class ApotekerCompoundingController extends Controller
             })
             ->whereIn('status', ['active', 'pending_final_verification'])
             ->latest()
-            ->paginate(20);
+            ->paginate(15);
 
         return Inertia::render('Control/Apoteker/BudTracker', [
             'submissions' => $activeCompounding,
         ]);
+    }
+
+    /**
+     * Write-off / destroy an expired compounded product batch and generate BAP record.
+     */
+    public function destroyExpiredCompounded(Request $request, CompoundingSubmission $submission): RedirectResponse
+    {
+        $v = $request->validate([
+            'destruction_method' => 'required|string|max:150',
+            'witness_name' => 'required|string|max:150',
+            'reason' => 'required|string|max:255',
+            'notes' => 'nullable|string|max:500',
+        ]);
+
+        return DB::transaction(function () use ($submission, $v, $request) {
+            $cp = CompoundedProduct::where('compounding_submission_id', $submission->id)
+                ->lockForUpdate()
+                ->first();
+
+            $qtyLost = $cp ? (float) $cp->qty_hasil : (float) ($submission->expected_yield ?: $submission->target_quantity ?: 1);
+            $unit = $cp?->satuan ?: ($submission->target_unit ?: 'Paket');
+            $bapNumber = InventoryLoss::generateBapNumber();
+            $userId = (int) $request->user()->id;
+
+            $loss = InventoryLoss::create([
+                'tipe_loss' => 'bud_destruction',
+                'bap_number' => $bapNumber,
+                'compounded_product_id' => $cp?->id,
+                'batch_no' => $cp?->batch_no ?? ('RAC-' . $submission->id),
+                'expired_date' => $cp?->bud_date ?? $submission->label?->tanggal_kadaluarsa_bud,
+                'qty_lost' => max(0.01, $qtyLost),
+                'unit' => $unit,
+                'reason' => $v['reason'],
+                'destruction_method' => $v['destruction_method'],
+                'witness_name' => $v['witness_name'],
+                'notes' => $v['notes'] ?? null,
+                'user_id' => $userId,
+                'status' => 'approved',
+            ]);
+
+            if ($cp) {
+                $cp->update(['qty_hasil' => 0, 'status' => 'destroyed']);
+            }
+            $submission->update(['status' => 'destroyed']);
+
+            AuditTrail::log(
+                $userId,
+                'DESTROY_EXPIRED_COMPOUNDED',
+                "Pemusnahan racikan melewati BUD ({$bapNumber}): {$submission->nama_racikan}",
+                InventoryLoss::class,
+                $loss->id
+            );
+
+            return redirect()->back()
+                ->with('success', "Racikan dimusnahkan dengan No. BAP {$bapNumber}.")
+                ->with('bap_loss_id', $loss->id);
+        });
     }
 
     /**

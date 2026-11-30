@@ -1,7 +1,8 @@
 <script setup>
 import { Head, router } from '@inertiajs/vue3';
-import { ref } from 'vue';
+import { ref, computed, watch } from 'vue';
 import ControlLayout from '@/Layouts/ControlLayout.vue';
+import PaginationBar from '@/Components/PaginationBar.vue';
 import { useSmartSync } from '@/Composables/useSmartSync';
 
 defineOptions({ layout: ControlLayout });
@@ -20,6 +21,27 @@ useSmartSync({
 });
 
 const selectedMonth = ref(props.month);
+const activeClassification = ref('all');
+
+const filteredReportData = computed(() => {
+    const list = props.reportData || [];
+    if (activeClassification.value === 'all') return list;
+    return list.filter(item => item.classification === activeClassification.value);
+});
+
+const currentPage = ref(1);
+const perPage = 15;
+
+watch([activeClassification, () => props.reportData], () => {
+    currentPage.value = 1;
+});
+
+const totalPages = computed(() => Math.ceil(filteredReportData.value.length / perPage) || 1);
+
+const paginatedReportData = computed(() => {
+    const start = (currentPage.value - 1) * perPage;
+    return filteredReportData.value.slice(start, start + perPage);
+});
 
 const handleMonthChange = () => {
     router.get(route('control.apoteker.reports.sipnap'), { month: selectedMonth.value }, {
@@ -34,6 +56,8 @@ const classificationBadge = (c) => {
             return { label: 'Narkotika', cls: 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-400 border-red-200 dark:border-red-900' };
         case 'psikotropika':
             return { label: 'Psikotropika', cls: 'bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-400 border-purple-200 dark:border-purple-900' };
+        case 'prekursor':
+            return { label: 'Prekursor', cls: 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400 border-blue-200 dark:border-blue-900' };
         default:
             return { label: c, cls: 'bg-slate-50 text-slate-700 border-slate-200' };
     }
@@ -63,7 +87,7 @@ const formatMonthLabel = (m) => {
                         Rekapitulasi Mutasi SIPNAP
                     </h1>
                     <p class="text-xs text-slate-500 dark:text-muted-foreground font-normal mt-1 leading-relaxed">
-                        Laporan agregasi pergerakan persediaan Narkotika & Psikotropika periode {{ formatMonthLabel(month) }} untuk pelaporan Kemenkes.
+                        Laporan agregasi pergerakan persediaan Narkotika, Psikotropika &amp; Prekursor periode {{ formatMonthLabel(month) }} untuk pelaporan Kemenkes.
                     </p>
                 </div>
 
@@ -79,7 +103,7 @@ const formatMonthLabel = (m) => {
                         />
                     </div>
                     <a 
-                        :href="route('control.apoteker.reports.sipnap.export-pdf', { month: selectedMonth })" 
+                        :href="route('control.apoteker.reports.sipnap.export-pdf', { month: selectedMonth, classification: activeClassification !== 'all' ? activeClassification : undefined })" 
                         target="_blank"
                         class="inline-flex items-center gap-2 px-3.5 h-9 rounded-md bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white text-xs font-semibold shadow-xs transition-colors whitespace-nowrap cursor-pointer"
                         title="Unduh Berkas Laporan Resmi SIPNAP (PDF)"
@@ -102,9 +126,10 @@ const formatMonthLabel = (m) => {
                             <span class="text-xs font-bold">{{ summary.total_items || 0 }}</span>
                         </div>
                     </div>
-                    <div class="my-0.5">
-                        <span class="text-xs text-muted-foreground">Narkotika: <strong class="text-red-600">{{ summary.total_narkotika || 0 }}</strong></span><br>
-                        <span class="text-xs text-muted-foreground">Psikotropika: <strong class="text-purple-600">{{ summary.total_psikotropika || 0 }}</strong></span>
+                    <div class="my-0.5 space-y-0.5 leading-tight">
+                        <div class="text-xs text-muted-foreground">Narkotika: <strong class="text-red-600">{{ summary.total_narkotika || 0 }}</strong></div>
+                        <div class="text-xs text-muted-foreground">Psikotropika: <strong class="text-purple-600">{{ summary.total_psikotropika || 0 }}</strong></div>
+                        <div class="text-xs text-muted-foreground">Prekursor: <strong class="text-blue-600">{{ summary.total_prekursor || 0 }}</strong></div>
                     </div>
                     <p class="text-[10px] font-normal text-slate-400 dark:text-muted-foreground">Sediaan golongan khusus</p>
                 </div>
@@ -125,9 +150,34 @@ const formatMonthLabel = (m) => {
             </div>
         </div>
 
+        <!-- CLASSIFICATION FILTER TABS (0ms RAM filtering) -->
+        <div class="flex flex-wrap items-center gap-1.5">
+            <button
+                v-for="tab in [
+                    { key: 'all', label: 'Semua Golongan', count: summary.total_items || 0 },
+                    { key: 'narkotika', label: 'Narkotika', count: summary.total_narkotika || 0 },
+                    { key: 'psikotropika', label: 'Psikotropika', count: summary.total_psikotropika || 0 },
+                    { key: 'prekursor', label: 'Prekursor', count: summary.total_prekursor || 0 },
+                ]"
+                :key="tab.key"
+                type="button"
+                @click="activeClassification = tab.key"
+                class="h-8 px-3 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 cursor-pointer border"
+                :class="activeClassification === tab.key
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent shadow-xs'
+                    : 'bg-card text-muted-foreground border-border hover:bg-muted/60 hover:text-foreground'"
+            >
+                <span>{{ tab.label }}</span>
+                <span class="px-1.5 py-0.2 rounded-full text-[10px] font-bold" :class="activeClassification === tab.key ? 'bg-white/20 text-white dark:bg-slate-900/20 dark:text-slate-900' : 'bg-muted text-foreground'">
+                    {{ tab.count }}
+                </span>
+            </button>
+        </div>
+
         <!-- TABLE SECTION -->
-        <div class="w-full overflow-x-auto rounded-lg border border-border bg-card shadow-sm">
-            <table class="w-full text-sm text-left border-collapse min-w-[890px]">
+        <div class="rounded-lg border border-border bg-card shadow-sm overflow-hidden">
+            <div class="w-full overflow-x-auto">
+                <table class="w-full text-sm text-left border-collapse min-w-[890px]">
                 <thead class="bg-muted/50 border-b border-border">
                     <tr>
                         <th class="py-3 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-center w-12 min-w-12 whitespace-nowrap">No</th>
@@ -141,13 +191,13 @@ const formatMonthLabel = (m) => {
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-border">
-                    <tr v-if="!reportData.length">
+                    <tr v-if="!filteredReportData.length">
                         <td colspan="8" class="px-6 py-12 text-center text-muted-foreground text-sm">
-                            Tidak ada sediaan obat berklasifikasi Narkotika atau Psikotropika terdaftar di sistem.
+                            Tidak ada sediaan obat berklasifikasi Narkotika, Psikotropika, atau Prekursor pada filter ini.
                         </td>
                     </tr>
-                    <tr v-for="(item, idx) in reportData" :key="item.id" class="hover:bg-muted/30 transition-colors">
-                        <td class="py-3 px-4 text-center font-medium text-muted-foreground">{{ idx + 1 }}</td>
+                    <tr v-for="(item, idx) in paginatedReportData" :key="`${item.classification}-${item.id}-${idx}`" class="hover:bg-muted/30 transition-colors">
+                        <td class="py-3 px-4 text-center font-medium text-muted-foreground">{{ (currentPage - 1) * perPage + idx + 1 }}</td>
                         <td class="py-3 px-4">
                             <span class="font-semibold text-foreground text-sm block">{{ item.nama_obat }}</span>
                             <span class="font-mono text-xs text-muted-foreground">{{ item.batch_no || '-' }}</span>
@@ -175,6 +225,15 @@ const formatMonthLabel = (m) => {
                     </tr>
                 </tbody>
             </table>
+            </div>
+            <PaginationBar
+                :current-page="currentPage"
+                :total-pages="totalPages"
+                :total-items="filteredReportData.length"
+                :per-page="perPage"
+                item-label="sediaan"
+                @update:page="currentPage = $event"
+            />
         </div>
     </div>
 </template>

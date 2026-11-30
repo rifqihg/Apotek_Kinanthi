@@ -103,6 +103,23 @@ const classificationLabels = {
     'lainnya': 'Lainnya',
 };
 
+const getClassificationLabel = (cls) => {
+    if (!cls) return 'Obat';
+    const key = String(cls).toLowerCase().trim();
+    return classificationLabels[key] || String(cls).replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
+};
+
+const getMedicineSubtitle = (m) => {
+    const clsLabel = getClassificationLabel(m?.classification);
+    const extra = m?.kategori || m?.kode_obat;
+    return [clsLabel, extra].filter(Boolean).join(' • ') || 'Obat';
+};
+
+const formatShortDate = (d) => {
+    if (!d) return '';
+    return new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+};
+
 // Filter tabs computed purely from in-memory collection (0ms delay)
 const filterTabs = computed(() => {
     const list = rawMedicines.value;
@@ -263,7 +280,16 @@ const maxAllowedQty = computed(() => {
         : (selectedMedicine.value.stok_kasir || 0);
 });
 
+const hasSellingPrice = (med) => Number(med?.selling_price || 0) > 0;
+
 const openQtyPrompt = (medicine, action) => {
+    if (action === 'transfer' && !hasSellingPrice(medicine)) {
+        toast.error('Harga Jual Belum Diatur', {
+            description: `Obat "${medicine.nama_obat}" belum memiliki harga jual. Harap isi harga jual terlebih dahulu di menu Penetapan Harga.`
+        });
+        return;
+    }
+
     let actionText = action === 'transfer' ? 'Transfer ke Kasir' : 'Return ke Gudang';
     let maxQty = action === 'transfer' ? medicine.stok_gudang : medicine.stok_kasir;
     
@@ -564,7 +590,23 @@ const handlePhotoUpload = (e) => {
                             <!-- Info -->
                             <div class="p-3 flex-1 flex flex-col">
                                 <h4 class="text-sm font-semibold text-foreground leading-tight mb-1 line-clamp-2" :title="medicine.nama_obat">{{ medicine.nama_obat }}</h4>
-                                <p class="text-xs text-muted-foreground tracking-wide mb-2">{{ medicine.kode_obat || '-' }}</p>
+                                <p class="text-[11px] text-muted-foreground tracking-wide truncate" :class="medicine.nearest_expired_date ? 'mb-1' : 'mb-2'" :title="getMedicineSubtitle(medicine)">
+                                    {{ getMedicineSubtitle(medicine) }}
+                                </p>
+                                <p v-if="medicine.nearest_expired_date" class="text-[11px] tabular-nums mb-2 truncate" :class="medicine.is_near_expired ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-muted-foreground/80'">
+                                    ED terdekat: {{ formatShortDate(medicine.nearest_expired_date) }}
+                                </p>
+                                <div v-if="!hasSellingPrice(medicine) || Number(medicine.expired_gudang_stock || 0) > 0" class="flex flex-wrap items-center gap-1 mb-2">
+                                    <span v-if="!hasSellingPrice(medicine)" class="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-[10px] font-semibold">
+                                        Belum Ada Harga
+                                    </span>
+                                    <span v-if="medicine.has_only_expired_stock" class="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/30 text-[10px] font-semibold">
+                                        Stok Kedaluwarsa ({{ formatNumber(medicine.expired_gudang_stock) }})
+                                    </span>
+                                    <span v-else-if="Number(medicine.expired_gudang_stock || 0) > 0" class="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/30 text-[10px] font-semibold">
+                                        {{ formatNumber(medicine.expired_gudang_stock) }} ED di Gudang
+                                    </span>
+                                </div>
                                 
                                 <div class="mt-auto space-y-1">
                                     <div class="flex justify-between items-center text-xs font-medium">
@@ -583,8 +625,9 @@ const handlePhotoUpload = (e) => {
                             <!-- Actions (Card Obat Final Preserved) -->
                             <div class="grid grid-cols-2 border-t border-border divide-x divide-border">
                                 <button @click="openQtyPrompt(medicine, 'transfer')" 
-                                        :disabled="medicine.stok_gudang <= 0"
-                                        class="py-2 text-center text-primary font-semibold bg-primary/5 hover:bg-primary/10 disabled:opacity-40 disabled:bg-muted disabled:text-muted-foreground transition-colors flex items-center justify-center gap-1 cursor-pointer">
+                                        :disabled="medicine.stok_gudang <= 0 || !hasSellingPrice(medicine)"
+                                        :title="medicine.has_only_expired_stock ? 'Seluruh stok gudang telah kedaluwarsa. Tangani di menu Retur & Pemusnahan.' : (!hasSellingPrice(medicine) ? 'Harap isi harga jual di menu Penetapan Harga terlebih dahulu' : '')"
+                                        class="py-2 text-center text-primary font-semibold bg-primary/5 hover:bg-primary/10 disabled:opacity-40 disabled:bg-muted disabled:text-muted-foreground transition-colors flex items-center justify-center gap-1 cursor-pointer disabled:cursor-not-allowed">
                                     <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
                                     <span class="text-xs">Ke Kasir</span>
                                 </button>

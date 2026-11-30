@@ -8,6 +8,7 @@ use App\Models\Control\CompoundedProduct;
 use App\Models\Control\CompoundingSubmission;
 use App\Models\Control\IncomingStock;
 use App\Models\Control\Medicine;
+use App\Models\Control\RawMaterialStock;
 use App\Models\Control\Setting;
 use App\Models\Control\StockOpname;
 use App\Models\Control\WarehouseInventory;
@@ -195,7 +196,10 @@ class AdminController extends Controller
         $unpricedMedicinesCount = Medicine::where(function ($q) {
             $q->whereNull('selling_price')->orWhere('selling_price', '<=', 0);
         })->count();
-        $unpricedRacikanCount = CompoundedProduct::where('pricing_status', 'pending_price')->count();
+        $unpricedRacikanCount = CompoundedProduct::where('pricing_status', 'pending_price')
+            ->where('status', '!=', 'destroyed')
+            ->where(fn($q) => $q->whereNull('bud_date')->orWhereDate('bud_date', '>', today()))
+            ->count();
         $pendingPricingCount = $unpricedMedicinesCount + $unpricedRacikanCount;
 
         // 4. Faktur Masuk PBF
@@ -209,9 +213,46 @@ class AdminController extends Controller
         $lowStockCount = Medicine::belowThreshold()->count();
         $lowStockPercentage = ($totalMedicines > 0) ? round(($lowStockCount / $totalMedicines) * 100) : 0;
 
-        // 7. Prioritas FEFO / Expired Alert
-        $fefoAlertCount = WarehouseInventory::active()->where('stock_on_hand', '>', 0)->whereNotNull('expired_date')->expiringSoon(90)->count();
-        $fefoNearestBatch = WarehouseInventory::active()->where('stock_on_hand', '>', 0)->whereNotNull('expired_date')->orderBy('expired_date', 'asc')->first();
+        // 7. Prioritas FEFO / Expired Alert (Pisahkan Sudah Kadaluarsa vs Mendekati ED <= 90 Hari)
+        $todayDate = today()->toDateString();
+        $horizonDate = today()->addDays(90)->toDateString();
+
+        $wiExpiryAgg = DB::table('warehouse_inventories')
+            ->where('status', 'active')
+            ->where('is_frozen', false)
+            ->where('stock_on_hand', '>', 0)
+            ->whereNotNull('expired_date')
+            ->selectRaw('
+                COUNT(CASE WHEN DATE(expired_date) <= ? THEN 1 END) as expired_count,
+                COUNT(CASE WHEN DATE(expired_date) > ? AND DATE(expired_date) <= ? THEN 1 END) as near_expired_count,
+                MIN(expired_date) as nearest_date
+            ', [$todayDate, $todayDate, $horizonDate])
+            ->first();
+
+        $rmExpiryAgg = DB::table('raw_material_stocks')
+            ->where('status', 'active')
+            ->where('is_frozen', false)
+            ->where('stock_on_hand', '>', 0)
+            ->whereNotNull('expired_date')
+            ->selectRaw('
+                COUNT(CASE WHEN DATE(expired_date) <= ? THEN 1 END) as expired_count,
+                COUNT(CASE WHEN DATE(expired_date) > ? AND DATE(expired_date) <= ? THEN 1 END) as near_expired_count,
+                MIN(expired_date) as nearest_date
+            ', [$todayDate, $todayDate, $horizonDate])
+            ->first();
+
+        $budExpiredCount = CompoundedProduct::where('status', 'active')
+            ->where('qty_hasil', '>', 0)
+            ->whereNotNull('bud_date')
+            ->whereDate('bud_date', '<=', $todayDate)
+            ->count();
+
+        $expiredBatchCount = (int) ($wiExpiryAgg->expired_count ?? 0) + (int) ($rmExpiryAgg->expired_count ?? 0) + $budExpiredCount;
+        $nearExpiredCount = (int) ($wiExpiryAgg->near_expired_count ?? 0) + (int) ($rmExpiryAgg->near_expired_count ?? 0);
+        $fefoAlertCount = $expiredBatchCount + $nearExpiredCount;
+
+        $nearestDates = array_filter([$wiExpiryAgg->nearest_date ?? null, $rmExpiryAgg->nearest_date ?? null]);
+        $nearestDate = !empty($nearestDates) ? min($nearestDates) : null;
 
         // 8. Audit Stock Opname (Sesi Opname Draft / Aktif)
         $draftOpnameCount = StockOpname::where('status', 'draft')->count();
@@ -224,8 +265,10 @@ class AdminController extends Controller
             'total_obat' => $totalMedicines,
             'low_stock_count' => $lowStockCount,
             'low_stock_percentage' => $lowStockPercentage,
+            'expired_batch_count' => $expiredBatchCount,
+            'near_expired_count' => $nearExpiredCount,
             'fefo_alert_count' => $fefoAlertCount,
-            'fefo_nearest_date' => $fefoNearestBatch && $fefoNearestBatch->expired_date ? Carbon::parse($fefoNearestBatch->expired_date)->format('d M Y') : null,
+            'fefo_nearest_date' => $nearestDate ? Carbon::parse($nearestDate)->format('d M Y') : null,
             'pending_compounding' => $pendingCompounding,
             'today_sales_count' => $todaySalesCount,
             'today_sales_total' => $todaySalesTotal,
@@ -284,7 +327,8 @@ class AdminController extends Controller
                 
                 'batas_aman' => $medicine->threshold_min,
                 'expired_date' => $incoming && $incoming->expired_date ? Carbon::parse($incoming->expired_date)->format('d M Y') : '-',
-                'is_expiring_soon' => $incoming && $incoming->expired_date && Carbon::parse($incoming->expired_date)->diffInDays(now()) <= 90
+                'is_expired' => $incoming && $incoming->expired_date && Carbon::parse($incoming->expired_date)->startOfDay()->lte(today()),
+                'is_expiring_soon' => $incoming && $incoming->expired_date && Carbon::parse($incoming->expired_date)->startOfDay()->gt(today()) && Carbon::parse($incoming->expired_date)->startOfDay()->lte(today()->addDays(90)),
             ];
         });
         

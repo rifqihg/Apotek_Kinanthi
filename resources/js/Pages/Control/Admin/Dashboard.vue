@@ -280,33 +280,61 @@ const getThresholdUnits = (item) => getFormattedUnits(item, item?.batas_aman);
                 </CardContent>
             </Card>
 
-            <!-- Metric 3: FEFO Alert (Amber jika warning / Blue jika aman) -->
-            <Card class="bg-card shadow-sm" :class="stats?.fefo_alert_count > 0 ? 'border-amber-200 dark:border-amber-900/50' : 'border-border'">
-                <CardHeader class="flex flex-row items-center justify-between pb-2 space-y-0">
-                    <CardTitle class="text-xs font-semibold uppercase tracking-wider" :class="stats?.fefo_alert_count > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'">Prioritas FEFO</CardTitle>
-                    <div class="w-8 h-8 rounded-md flex items-center justify-center shrink-0" :class="stats?.fefo_alert_count > 0 ? 'bg-amber-50 text-amber-600 dark:bg-amber-950/40 dark:text-amber-400' : 'bg-blue-50 text-blue-600 dark:bg-blue-950/40 dark:text-blue-400'">
-                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                        </svg>
-                    </div>
-                </CardHeader>
-                <CardContent>
-                    <div v-if="stats?.fefo_alert_count > 0">
-                        <div class="flex items-baseline gap-1.5">
-                            <span class="text-2xl lg:text-3xl font-semibold tracking-tight text-amber-600 dark:text-amber-400">{{ stats?.fefo_alert_count }}</span>
-                            <span class="text-xs text-amber-600 dark:text-amber-400 font-semibold uppercase">Batch Kritis</span>
+            <!-- Metric 3: Prioritas FEFO & Penanganan ED (Red jika ada ED, Amber jika near-ED) -->
+            <Link :href="route('control.admin.returns.index', { tab: 'disposal' })" class="block focus:outline-none select-none">
+                <Card
+                    class="bg-card shadow-sm transition-all duration-150 hover:border-rose-400/60 dark:hover:border-rose-500/50 active:scale-[0.985] cursor-pointer h-full"
+                    :class="(stats?.expired_batch_count || 0) > 0
+                        ? 'border-rose-300 dark:border-rose-800/70'
+                        : ((stats?.near_expired_count || 0) > 0 ? 'border-amber-200 dark:border-amber-900/50' : 'border-border')"
+                >
+                    <CardHeader class="flex flex-row items-center justify-between pb-2 space-y-0">
+                        <CardTitle
+                            class="text-xs font-semibold uppercase tracking-wider"
+                            :class="(stats?.expired_batch_count || 0) > 0
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : ((stats?.near_expired_count || 0) > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground')"
+                        >
+                            Prioritas FEFO &amp; ED
+                        </CardTitle>
+                        <div
+                            class="w-8 h-8 rounded-md flex items-center justify-center shrink-0"
+                            :class="(stats?.expired_batch_count || 0) > 0
+                                ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-400'
+                                : ((stats?.near_expired_count || 0) > 0 ? 'bg-amber-50 text-amber-600 dark:bg-amber-950/40 dark:text-amber-400' : 'bg-blue-50 text-blue-600 dark:bg-blue-950/40 dark:text-blue-400')"
+                        >
+                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                            </svg>
                         </div>
-                        <p class="text-xs text-amber-700 dark:text-amber-300 font-medium mt-1">Kedaluwarsa: {{ stats?.fefo_nearest_date }}</p>
-                    </div>
-                    <div v-else>
-                        <div class="flex items-baseline gap-1.5">
-                            <span class="text-2xl lg:text-3xl font-semibold tracking-tight text-foreground">0</span>
-                            <span class="text-xs text-muted-foreground font-medium uppercase">Batch</span>
+                    </CardHeader>
+                    <CardContent>
+                        <div v-if="(stats?.expired_batch_count || 0) > 0">
+                            <div class="flex items-baseline gap-1.5">
+                                <span class="text-2xl lg:text-3xl font-semibold tracking-tight text-rose-600 dark:text-rose-400">{{ stats?.expired_batch_count }}</span>
+                                <span class="text-xs text-rose-600 dark:text-rose-400 font-semibold uppercase">Kedaluwarsa</span>
+                            </div>
+                            <p class="text-xs text-rose-700 dark:text-rose-300 font-medium mt-1">
+                                {{ (stats?.near_expired_count || 0) > 0 ? `${stats.near_expired_count} mendekati ED • Tangani →` : 'Perlu karantina/pemusnahan • Tangani →' }}
+                            </p>
                         </div>
-                        <p class="text-xs text-muted-foreground mt-1">Semua batch aktif dalam batas aman</p>
-                    </div>
-                </CardContent>
-            </Card>
+                        <div v-else-if="(stats?.near_expired_count || 0) > 0">
+                            <div class="flex items-baseline gap-1.5">
+                                <span class="text-2xl lg:text-3xl font-semibold tracking-tight text-amber-600 dark:text-amber-400">{{ stats?.near_expired_count }}</span>
+                                <span class="text-xs text-amber-600 dark:text-amber-400 font-semibold uppercase">Mendekati ED</span>
+                            </div>
+                            <p class="text-xs text-amber-700 dark:text-amber-300 font-medium mt-1">Terdekat: {{ stats?.fefo_nearest_date }} • Pantau →</p>
+                        </div>
+                        <div v-else>
+                            <div class="flex items-baseline gap-1.5">
+                                <span class="text-2xl lg:text-3xl font-semibold tracking-tight text-foreground">0</span>
+                                <span class="text-xs text-muted-foreground font-medium uppercase">Batch</span>
+                            </div>
+                            <p class="text-xs text-muted-foreground mt-1">Semua batch aktif dalam batas aman</p>
+                        </div>
+                    </CardContent>
+                </Card>
+            </Link>
 
             <!-- Metric 4: Audit Stock Opname (Violet / Amber jika ada draft) -->
             <Link :href="route('control.admin.stock-opname.index')" prefetch cache-for="1m" class="block focus:outline-none select-none">
@@ -481,11 +509,23 @@ const getThresholdUnits = (item) => getFormattedUnits(item, item?.batas_aman);
                                 </div>
                             </TableCell>
                             <TableCell class="py-2 px-3 text-center align-middle">
+                                <div v-if="item.is_expired" class="inline-flex items-center gap-1.5">
+                                    <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-semibold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/30">
+                                        <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
+                                        Kedaluwarsa: {{ item.expired_date }}
+                                    </span>
+                                    <Link
+                                        :href="route('control.admin.returns.index', { tab: 'disposal' })"
+                                        class="px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors"
+                                    >
+                                        Tangani
+                                    </Link>
+                                </div>
                                 <span 
-                                    v-if="item.is_expiring_soon"
-                                    class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20"
+                                    v-else-if="item.is_expiring_soon"
+                                    class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20"
                                 >
-                                    <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
+                                    <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                                     {{ item.expired_date }}
                                 </span>
                                 <span v-else class="text-xs font-mono text-muted-foreground tabular-nums">

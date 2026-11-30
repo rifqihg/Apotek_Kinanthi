@@ -84,7 +84,7 @@ class ApotekerCounselingController extends Controller
 
         $counselings = $query->orderBy('counseling_date', 'desc')
             ->orderBy('id', 'desc')
-            ->paginate(20)
+            ->paginate(15)
             ->withQueryString();
 
         return Inertia::render('Control/Apoteker/Counselings/Index', [

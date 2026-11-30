@@ -2,6 +2,7 @@
 import { ref, reactive, computed, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 import { useToast } from '@/Components/ui/toast/use-toast';
+import { tertiaryUnits, midUnitCategories } from './unitCategories';
 
 const props = defineProps({
     modelValue: {
@@ -139,8 +140,12 @@ const initForm = (inv) => {
             original_medicine_id: it.medicine_id,
             original_medicine_name: it.medicine?.nama_obat || 'Obat',
             satuan_input: it.satuan_input || 'Box',
+            mid_unit: it.mid_unit || '',
+            mid_to_big_ratio: Number(it.mid_to_big_ratio || 1),
+            small_to_mid_ratio: Number(it.small_to_mid_ratio || (it.mid_unit ? 1 : (it.unit_conversion_factor || 1))),
+            use_mid_unit: Boolean(it.mid_unit),
             satuan_terkecil: it.medicine?.satuan_stok || 'Pcs',
-            unit_conversion_factor: it.unit_conversion_factor || 1,
+            unit_conversion_factor: Number(it.unit_conversion_factor || 1),
             batch_no: it.batch_no || '',
             expired_date: it.expired_date ? String(it.expired_date).substring(0, 10) : '',
             qty_masuk: Number(it.qty_masuk || 1),
@@ -150,9 +155,20 @@ const initForm = (inv) => {
             gudang_stock: gudangStock,
             kasir_stock: kasirStock,
             show_medicine_selector: false,
+            show_packaging_editor: false,
             medicine_search: '',
         };
     });
+};
+
+const recalculatePackagingFactor = (item) => {
+    const smallRatio = Math.max(1, Number(item.small_to_mid_ratio || 1));
+    if (item.use_mid_unit) {
+        const midRatio = Math.max(1, Number(item.mid_to_big_ratio || 1));
+        item.unit_conversion_factor = midRatio * smallRatio;
+    } else {
+        item.unit_conversion_factor = smallRatio;
+    }
 };
 
 watch(() => [props.modelValue, props.invoice], ([open, inv]) => {
@@ -224,6 +240,11 @@ const submit = () => {
         formData.append(`items[${index}][qty_masuk]`, item.qty_masuk);
         formData.append(`items[${index}][harga_beli_satuan]`, item.harga_beli_satuan);
         formData.append(`items[${index}][diskon_persen]`, item.diskon_persen || 0);
+        formData.append(`items[${index}][satuan_input]`, item.satuan_input || 'Box');
+        formData.append(`items[${index}][mid_unit]`, item.use_mid_unit ? (item.mid_unit || '') : '');
+        formData.append(`items[${index}][mid_to_big_ratio]`, item.use_mid_unit ? Math.max(1, Number(item.mid_to_big_ratio || 1)) : 1);
+        formData.append(`items[${index}][small_to_mid_ratio]`, Math.max(1, Number(item.small_to_mid_ratio || 1)));
+        formData.append(`items[${index}][unit_conversion_factor]`, Math.max(1, Number(item.unit_conversion_factor || 1)));
     });
 
     router.post(route('control.admin.incoming-stocks.update-invoice'), formData, {
@@ -444,6 +465,16 @@ const submit = () => {
                                         (1 {{ item.satuan_input }} = {{ item.unit_conversion_factor }} {{ item.satuan_terkecil }})
                                     </span>
 
+                                    <!-- Tombol Edit Kemasan (hanya jika stok belum masuk ke kasir) -->
+                                    <button 
+                                        v-if="item.is_intact" 
+                                        type="button" 
+                                        @click="item.show_packaging_editor = !item.show_packaging_editor"
+                                        class="h-7 px-2.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-800 text-xs font-semibold transition-all inline-flex items-center gap-1 cursor-pointer shadow-2xs"
+                                    >
+                                        <span>{{ item.show_packaging_editor ? 'Tutup Kemasan' : 'Edit Kemasan' }}</span>
+                                    </button>
+
                                     <!-- Tombol Ganti Obat / Kembalikan -->
                                     <button 
                                         v-if="item.is_intact && !item.show_medicine_selector" 
@@ -474,6 +505,49 @@ const submit = () => {
                                         Rp {{ Math.round((Number(item.harga_beli_satuan || 0) * (1 - (Number(item.diskon_persen || 0) / 100))) * Number(item.qty_masuk || 0)).toLocaleString('id-ID') }}
                                     </strong>
                                 </div>
+                            </div>
+
+                            <!-- Editor Kemasan Masuk (hanya jika stok belum masuk ke kasir) -->
+                            <div v-if="item.is_intact && item.show_packaging_editor" class="p-3 bg-amber-50/40 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 rounded-lg space-y-2.5">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <span class="text-xs font-semibold text-foreground">Ubah Kemasan &amp; Konversi Masuk</span>
+                                    <label class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            v-model="item.use_mid_unit"
+                                            @change="() => { if (item.use_mid_unit && !item.mid_unit) item.mid_unit = 'Strip'; recalculatePackagingFactor(item); }"
+                                            class="rounded border-input text-primary focus:ring-ring w-3.5 h-3.5"
+                                        />
+                                        Gunakan Satuan Menengah
+                                    </label>
+                                </div>
+                                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                                    <div>
+                                        <label class="block text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Kemasan Masuk</label>
+                                        <select v-model="item.satuan_input" class="w-full h-8 px-2.5 bg-background border border-input rounded-md text-xs font-semibold text-foreground">
+                                            <option v-if="!tertiaryUnits.includes(item.satuan_input)" :value="item.satuan_input">{{ item.satuan_input }}</option>
+                                            <option v-for="u in tertiaryUnits" :key="u" :value="u">{{ u }}</option>
+                                        </select>
+                                    </div>
+                                    <div v-if="item.use_mid_unit" class="flex items-center gap-1.5">
+                                        <span class="text-xs text-muted-foreground shrink-0">1 {{ item.satuan_input }} =</span>
+                                        <input type="number" min="1" v-model.number="item.mid_to_big_ratio" @input="recalculatePackagingFactor(item)" class="w-16 h-8 px-2 bg-background border border-input rounded-md text-xs font-bold text-center text-foreground" />
+                                        <select v-model="item.mid_unit" class="flex-1 min-w-0 h-8 px-2 bg-background border border-input rounded-md text-xs font-semibold text-foreground">
+                                            <option v-if="item.mid_unit && !midUnitCategories.some(g => g.units.includes(item.mid_unit))" :value="item.mid_unit">{{ item.mid_unit }}</option>
+                                            <optgroup v-for="grp in midUnitCategories" :key="grp.name" :label="grp.name">
+                                                <option v-for="u in grp.units" :key="u" :value="u">{{ u }}</option>
+                                            </optgroup>
+                                        </select>
+                                    </div>
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="text-xs text-muted-foreground shrink-0">1 {{ item.use_mid_unit ? (item.mid_unit || 'Satuan') : item.satuan_input }} =</span>
+                                        <input type="number" min="1" v-model.number="item.small_to_mid_ratio" @input="recalculatePackagingFactor(item)" class="w-16 h-8 px-2 bg-background border border-input rounded-md text-xs font-bold text-center text-foreground" />
+                                        <span class="text-xs font-semibold text-foreground shrink-0">{{ item.satuan_terkecil }}</span>
+                                    </div>
+                                </div>
+                                <p class="text-[11px] text-muted-foreground">
+                                    Total masuk gudang: <strong class="text-foreground">{{ Number(item.qty_masuk || 0) * Number(item.unit_conversion_factor || 1) }} {{ item.satuan_terkecil }}</strong> (satuan terkecil <strong>{{ item.satuan_terkecil }}</strong> tetap mengikuti master obat).
+                                </p>
                             </div>
 
                             <!-- Dropdown / Search Input jika user klik Ganti Obat -->

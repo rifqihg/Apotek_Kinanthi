@@ -67,7 +67,7 @@ class ApotekerInventoryController extends Controller
     /**
      * Compute SIPNAP data for a given Y-m month.
      */
-    private function getSipnapData(string $month): array
+    private function getSipnapData(string $month, ?string $classificationFilter = null): array
     {
         try {
             $carbonMonth = Carbon::createFromFormat('Y-m', $month)->startOfMonth();
@@ -76,18 +76,28 @@ class ApotekerInventoryController extends Controller
             $month = $carbonMonth->format('Y-m');
         }
 
+        $allowedClassifications = ['narkotika', 'psikotropika', 'prekursor'];
+        $activeFilter = in_array(strtolower((string) $classificationFilter), $allowedClassifications, true)
+            ? strtolower((string) $classificationFilter)
+            : null;
+
         $startOfMonth = $carbonMonth->copy()->startOfDay();
         $endOfMonth = $carbonMonth->copy()->endOfMonth()->endOfDay();
 
-        // 1. Ambil data obat sediaan jadi terkontrol (Narkotika & Psikotropika)
+        // 1. Ambil data obat sediaan jadi terkontrol (Narkotika, Psikotropika, & Prekursor)
         $controlledMedicines = Medicine::sipnap()
+            ->when($activeFilter, fn ($q) => $q->where('classification', $activeFilter))
             ->select(['id', 'kode_obat', 'nama_obat', 'kategori', 'classification', 'satuan_stok', 'base_unit'])
             ->orderBy('classification')
             ->orderBy('nama_obat')
             ->get();
 
-        // 2. Ambil data bahan baku murni racikan terkontrol (Narkotika & Psikotropika)
-        $controlledRawMaterials = RawMaterial::whereIn('golongan_bahan', ['Narkotika', 'Psikotropika', 'narkotika', 'psikotropika'])
+        // 2. Ambil data bahan baku murni racikan terkontrol (Narkotika, Psikotropika, & Prekursor)
+        $rmClasses = $activeFilter
+            ? [ucfirst($activeFilter), $activeFilter]
+            : ['Narkotika', 'Psikotropika', 'Prekursor', 'narkotika', 'psikotropika', 'prekursor'];
+
+        $controlledRawMaterials = RawMaterial::whereIn('golongan_bahan', $rmClasses)
             ->select(['id', 'nama_bahan', 'kode_bahan', 'golongan_bahan', 'satuan_dasar_penggunaan', 'stok_total'])
             ->orderBy('golongan_bahan')
             ->orderBy('nama_bahan')
@@ -219,6 +229,7 @@ class ApotekerInventoryController extends Controller
             'total_items' => $reportData->count(),
             'total_narkotika' => $reportData->where('classification', 'narkotika')->count(),
             'total_psikotropika' => $reportData->where('classification', 'psikotropika')->count(),
+            'total_prekursor' => $reportData->where('classification', 'prekursor')->count(),
             'total_pemasukan' => $reportData->sum('pemasukan'),
             'total_pengeluaran' => $reportData->sum('pengeluaran'),
         ];
@@ -232,7 +243,7 @@ class ApotekerInventoryController extends Controller
     }
 
     /**
-     * SIPNAP Monthly Controlled Substance Movement Report (Narkotika & Psikotropika).
+     * SIPNAP Monthly Controlled Substance Movement Report (Narkotika, Psikotropika, & Prekursor).
      */
     public function sipnapReport(Request $request)
     {
@@ -260,15 +271,17 @@ class ApotekerInventoryController extends Controller
     public function exportSipnapPdf(Request $request)
     {
         $month = $request->query('month', now()->format('Y-m'));
-        $data = $this->getSipnapData($month);
+        $classification = $request->query('classification');
+        $data = $this->getSipnapData($month, $classification);
 
         $monthLabel = $data['carbonMonth']->translatedFormat('F Y');
 
         $pdf = Pdf::loadView('exports.sipnap-report-pdf', [
-            'month'        => $data['month'],
-            'monthLabel'   => $monthLabel,
-            'reportData'   => $data['reportData'],
-            'summary'      => $data['summary'],
+            'month'          => $data['month'],
+            'monthLabel'     => $monthLabel,
+            'classification' => $classification,
+            'reportData'     => $data['reportData'],
+            'summary'        => $data['summary'],
             'logoKinanthi' => $this->getLogoBase64(),
             'logoKemenkes' => $this->getKemenkesLogoBase64(),
             'printedBy'    => auth()->user()?->name ?? 'Apoteker Pengelola Apotek',

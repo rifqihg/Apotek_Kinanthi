@@ -56,6 +56,73 @@ watch(() => props.medicines, (val) => {
     }
 });
 
+const localCategories = ref([...(props.categories || [])]);
+watch(() => props.categories, (val) => {
+    if (val) {
+        localCategories.value = [...val];
+    }
+});
+
+const quickAddCategoryIndex = ref(null);
+const quickAddCategoryName = ref('');
+const quickAddCategoryError = ref('');
+const isSavingQuickCategory = ref(false);
+
+const toggleQuickAddCategory = (index) => {
+    if (quickAddCategoryIndex.value === index) {
+        quickAddCategoryIndex.value = null;
+        return;
+    }
+    quickAddCategoryIndex.value = index;
+    quickAddCategoryName.value = '';
+    quickAddCategoryError.value = '';
+    nextTick(() => {
+        document.getElementById('quick-cat-input-' + index)?.focus();
+    });
+};
+
+const submitQuickAddCategory = async (index) => {
+    const trimmed = quickAddCategoryName.value.trim();
+    if (!trimmed) {
+        quickAddCategoryError.value = 'Nama kategori wajib diisi.';
+        return;
+    }
+
+    isSavingQuickCategory.value = true;
+    quickAddCategoryError.value = '';
+    try {
+        const res = await axios.post(route('control.admin.categories.store'), {
+            name: trimmed,
+            type: 'medicine',
+        });
+        const newCat = res.data.category;
+        if (newCat) {
+            if (!localCategories.value.some(c => c.id === newCat.id)) {
+                localCategories.value = [...localCategories.value, newCat].sort((a, b) =>
+                    a.name.localeCompare(b.name, 'id')
+                );
+            }
+            if (form.items[index]) {
+                form.items[index].category_id = newCat.id;
+                form.items[index].new_medicine_kategori = newCat.name;
+            }
+        }
+        quickAddCategoryIndex.value = null;
+        quickAddCategoryName.value = '';
+        toast({
+            title: 'Kategori Ditambahkan',
+            description: res.data.message || `Kategori '${trimmed}' siap digunakan.`,
+        });
+    } catch (err) {
+        quickAddCategoryError.value =
+            err.response?.data?.errors?.name?.[0] ||
+            err.response?.data?.message ||
+            'Gagal menambahkan kategori.';
+    } finally {
+        isSavingQuickCategory.value = false;
+    }
+};
+
 const getEmptyItem = () => ({
     medicine_id: '',
     search_query: '',
@@ -111,6 +178,9 @@ watch(() => props.modelValue, (isOpen) => {
         form.reset();
         form.items = [getEmptyItem()];
         form.clearErrors();
+        quickAddCategoryIndex.value = null;
+        quickAddCategoryName.value = '';
+        quickAddCategoryError.value = '';
         if (!allMedicines.value.length) {
             fetchMedicines('');
         }
@@ -414,6 +484,16 @@ const handleNoMultiUnitChange = (item) => {
     }
 };
 
+const handleIsNewMedicineChange = (item) => {
+    if (item.is_new_medicine) {
+        item.medicine_id = '';
+        item.search_query = '';
+        item._source = null;
+    } else {
+        item.new_medicine_name = '';
+    }
+};
+
 const handleGlobalKeydown = (e) => {
     if (e.key === 'F2' && props.modelValue) {
         e.preventDefault();
@@ -435,11 +515,19 @@ function submit() {
     for (let i = 0; i < form.items.length; i++) {
         const item = form.items[i];
         if (!item.is_new_medicine && !item.medicine_id) {
-            alert(`Obat baris ke-${i + 1} belum dipilih dari katalog. Silakan ketik dan klik obat dari daftar yang muncul, atau centang 'Input Obat Baru' jika sediaan baru.`);
+            toast({
+                title: 'Item Obat Belum Dipilih',
+                description: `Obat baris ke-${i + 1} belum dipilih dari katalog. Silakan ketik dan klik obat dari daftar yang muncul, atau centang 'Input Obat Baru' jika sediaan baru.`,
+                variant: 'destructive',
+            });
             return;
         }
         if (item.is_new_medicine && !item.new_medicine_name?.trim()) {
-            alert(`Nama obat baru pada baris ke-${i + 1} wajib diisi.`);
+            toast({
+                title: 'Nama Obat Baru Kosong',
+                description: `Nama obat baru pada baris ke-${i + 1} wajib diisi.`,
+                variant: 'destructive',
+            });
             return;
         }
     }
@@ -614,7 +702,7 @@ function submit() {
                             <!-- Header Baris: Checkbox Obat Baru & Badges KFA -->
                             <div class="flex items-center justify-between pr-10 flex-wrap gap-2">
                                 <label class="flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer uppercase tracking-wider">
-                                    <input type="checkbox" v-model="item.is_new_medicine" class="rounded border-input text-primary focus:ring-ring w-4 h-4">
+                                    <input type="checkbox" v-model="item.is_new_medicine" @change="handleIsNewMedicineChange(item)" class="rounded border-input text-primary focus:ring-ring w-4 h-4">
                                     Input Obat Baru (Belum ada di katalog)
                                 </label>
 
@@ -807,22 +895,56 @@ function submit() {
                                 </div>
                                 <div class="col-span-12 sm:col-span-6 lg:col-span-3">
                                     <label class="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Kategori / Rak <span class="text-destructive">*</span></label>
-                                    <select 
-                                        :id="'input-kategori-' + index" 
-                                        v-model="item.category_id" 
-                                        @change="(e) => {
-                                            const selectedCat = categories.find(c => c.id == item.category_id);
-                                            if (selectedCat) item.new_medicine_kategori = selectedCat.name;
-                                        }"
-                                        @keydown.enter.prevent="handleExpDateEnter(index)"
-                                        class="w-full h-9 bg-background border border-input rounded-md px-2.5 py-1 text-xs font-semibold text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors cursor-pointer"
-                                        required
-                                    >
-                                        <option value="" disabled>-- Pilih Kategori --</option>
-                                        <option v-for="c in categories" :key="c.id" :value="c.id">
-                                            {{ c.name }}
-                                        </option>
-                                    </select>
+                                    <div class="flex items-center gap-1.5">
+                                        <select 
+                                            :id="'input-kategori-' + index" 
+                                            v-model="item.category_id" 
+                                            @change="(e) => {
+                                                const selectedCat = localCategories.find(c => c.id == item.category_id);
+                                                if (selectedCat) item.new_medicine_kategori = selectedCat.name;
+                                            }"
+                                            @keydown.enter.prevent="handleExpDateEnter(index)"
+                                            class="flex-1 min-w-0 h-9 bg-background border border-input rounded-md px-2.5 py-1 text-xs font-semibold text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring transition-colors cursor-pointer"
+                                            required
+                                        >
+                                            <option value="" disabled>-- Pilih Kategori --</option>
+                                            <option v-for="c in localCategories" :key="c.id" :value="c.id">
+                                                {{ c.name }}
+                                            </option>
+                                        </select>
+                                        <button
+                                            type="button"
+                                            @click="toggleQuickAddCategory(index)"
+                                            :title="quickAddCategoryIndex === index ? 'Tutup tambah kategori' : 'Tambah kategori baru'"
+                                            class="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-md border border-input bg-background hover:bg-muted text-foreground transition-colors"
+                                        >
+                                            <svg v-if="quickAddCategoryIndex !== index" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+                                            <svg v-else class="w-4 h-4 text-muted-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                                        </button>
+                                    </div>
+                                    <div v-if="quickAddCategoryIndex === index" class="mt-2 p-2 rounded-md border border-border bg-muted/40 space-y-1.5">
+                                        <div class="flex items-center gap-1.5">
+                                            <input
+                                                :id="'quick-cat-input-' + index"
+                                                v-model="quickAddCategoryName"
+                                                @keydown.enter.prevent="submitQuickAddCategory(index)"
+                                                @keydown.esc.prevent="quickAddCategoryIndex = null"
+                                                type="text"
+                                                placeholder="Nama kategori baru..."
+                                                class="flex-1 min-w-0 h-8 bg-background border border-input rounded-md px-2.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                                :disabled="isSavingQuickCategory"
+                                            />
+                                            <button
+                                                type="button"
+                                                @click="submitQuickAddCategory(index)"
+                                                :disabled="isSavingQuickCategory"
+                                                class="h-8 px-2.5 shrink-0 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 disabled:opacity-50 transition-colors"
+                                            >
+                                                {{ isSavingQuickCategory ? '...' : 'Simpan' }}
+                                            </button>
+                                        </div>
+                                        <p v-if="quickAddCategoryError" class="text-[11px] text-destructive font-medium">{{ quickAddCategoryError }}</p>
+                                    </div>
                                 </div>
                             </div>
 

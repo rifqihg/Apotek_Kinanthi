@@ -62,7 +62,7 @@ class RawMaterial extends Model
     public function recalculateStock(): void
     {
         $this->update([
-            'stok_total' => $this->stocks()->sum('stock_on_hand'),
+            'stok_total' => $this->stocks()->whereNotIn('status', ['pending_destruction', 'destroyed'])->sum('stock_on_hand'),
         ]);
     }
 
